@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  name         String
+  passwordHash String     @map("password_hash")
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  roles        UserRole[]
+  auditLogs    AuditLog[]
+
+  @@index([status])
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  name        String           @unique
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id        String           @id @default(uuid()) @db.Uuid
+  key       String           @unique
+  label     String
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+  roles     RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  metadata    Json     @default("{}")
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorUserId])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model Employee {
+  id                          String   @id @default(uuid()) @db.Uuid
+  employeeCode                String   @unique @map("employee_code")
+  firstName                   String   @default("") @map("first_name")
+  lastName                    String   @default("") @map("last_name")
+  departmentCode              String   @default("") @map("department_code")
+  departmentName              String   @default("") @map("department_name")
+  designation                 String   @default("")
+  email                       String   @default("")
+  mobile                      String?
+  location                    String   @default("")
+  companyName                 String   @default("") @map("company_name")
+  employmentStatus            String   @default("") @map("employment_status")
+  employmentStatusDescription String   @default("") @map("employment_status_description")
+  employeeStatusDescription   String   @default("") @map("employee_status_description")
+  dateOfExit                  String?  @map("date_of_exit")
+  syncedAt                    DateTime @map("synced_at")
+  createdAt                   DateTime @default(now()) @map("created_at")
+  updatedAt                   DateTime @updatedAt @map("updated_at")
+  hostedVisits                VisitorRegistration[]
+
+  @@index([departmentName])
+  @@index([employmentStatus])
+  @@map("employees")
+}
+
+model VisitPurpose {
+  id            String                 @id @default(uuid()) @db.Uuid
+  name          String                 @unique
+  isOther       Boolean                @default(false) @map("is_other")
+  active        Boolean                @default(true)
+  sortOrder     Int                    @map("sort_order")
+  createdAt     DateTime               @default(now()) @map("created_at")
+  updatedAt     DateTime               @updatedAt @map("updated_at")
+  registrations VisitorRegistration[]
+
+  @@map("visit_purposes")
+}
+
+model Visitor {
+  id            String                 @id @default(uuid()) @db.Uuid
+  name          String
+  mobile        String                 @unique
+  email         String                 @default("")
+  company       String                 @default("")
+  createdAt     DateTime               @default(now()) @map("created_at")
+  updatedAt     DateTime               @updatedAt @map("updated_at")
+  registrations VisitorRegistration[]
+
+  @@map("visitors")
+}
+
+model VisitorRegistration {
+  id             String               @id @default(uuid()) @db.Uuid
+  registrationNo String               @unique @map("registration_no")
+  visitorId      String               @map("visitor_id") @db.Uuid
+  purposeId      String               @map("purpose_id") @db.Uuid
+  customPurpose  String               @default("") @map("custom_purpose")
+  hostEmployeeId String               @map("host_employee_id") @db.Uuid
+  department     String               @default("")
+  visitorCount   Int                  @map("visitor_count")
+  visitDate      DateTime             @map("visit_date") @db.Date
+  arrivalTime    String               @map("arrival_time")
+  remarks        String               @default("")
+  idProofType    IdProofType          @map("id_proof_type")
+  idProofNumber  String               @map("id_proof_number")
+  status         RegistrationStatus   @default(OPEN)
+  photoFile      String?              @map("photo_file")
+  tokenHash      String?              @unique @map("token_hash")
+  tokenIssuedAt  DateTime?            @map("token_issued_at")
+  checkedInAt    DateTime?            @map("checked_in_at")
+  checkedOutAt   DateTime?            @map("checked_out_at")
+  approvalState  ApprovalState        @default(NOT_REQUIRED) @map("approval_state")
+  decidedAt      DateTime?            @map("decided_at")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+  visitor        Visitor              @relation(fields: [visitorId], references: [id])
+  purpose        VisitPurpose         @relation(fields: [purposeId], references: [id])
+  host           Employee             @relation(fields: [hostEmployeeId], references: [id])
+
+  @@index([visitDate])
+  @@index([hostEmployeeId])
+  @@index([status])
+  @@index([approvalState])
+  @@map("visitor_registrations")
+}
+
+enum IdProofType {
+  PAN_CARD
+  DRIVING_LICENCE
+  AADHAAR_CARD
+  PASSPORT
+  VOTER_ID
+  OTHER
+
+  @@map("id_proof_type")
+}
+
+enum RegistrationStatus {
+  OPEN
+  CHECKED_IN
+  CHECKED_OUT
+
+  @@map("registration_status")
+}
+
+enum ApprovalState {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("approval_state")
+}
+
+model SystemSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("user_status")
+}

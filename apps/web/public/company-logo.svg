@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48" viewBox="0 0 180 48" role="img" aria-label="Viman">
+  <rect width="48" height="48" rx="4" fill="#9c4221"/>
+  <path d="M14 36 L24 12 L34 36 M17.5 27.5 H30.5" fill="none" stroke="#fffcf8" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="58" y="32" fill="#1e1a16" font-family="Source Sans 3, sans-serif" font-size="22" font-weight="600">Viman</text>
+</svg>

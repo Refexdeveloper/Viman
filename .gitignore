@@ -1,0 +1,14 @@
+node_modules/
+apps/mobile/android/
+apps/mobile/.expo/
+*.apk
+dist/
+.next/
+.env
+.env.*.tmp
+*.log
+.pgdata/
+uploads/
+apps/api/uploads/
+coverage/
+*.tsbuildinfo

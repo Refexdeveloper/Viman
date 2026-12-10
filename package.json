@@ -1,0 +1,14 @@
+{
+  "name": "viman",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @viman/api",
+    "dev:web": "npm run dev -w @viman/web",
+    "db:migrate": "npm run prisma:deploy -w @viman/api",
+    "db:seed": "npm run seed -w @viman/api"
+  }
+}

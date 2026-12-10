@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: viman
+      POSTGRES_PASSWORD: viman
+      POSTGRES_DB: viman
+    ports:
+      - "5432:5432"
+    volumes:
+      - viman_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U viman -d viman"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  viman_pg:
