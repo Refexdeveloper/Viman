@@ -6,6 +6,7 @@ import { SessionService } from '../auth/session.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from './auth-user';
 import { IS_PUBLIC, PERMISSIONS_KEY } from './decorators';
+import { locationForRoleNames } from './site-roles';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -35,6 +36,7 @@ export class AuthGuard implements CanActivate {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        location: true,
         roles: {
           include: {
             role: {
@@ -47,6 +49,9 @@ export class AuthGuard implements CanActivate {
     if (!user || user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('Sign in required.');
     }
+    if (user.location && !user.location.active) {
+      throw new ForbiddenException('Your location is not active.');
+    }
 
     const permissions = new Set<string>();
     const roles: string[] = [];
@@ -56,12 +61,15 @@ export class AuthGuard implements CanActivate {
         permissions.add(grant.permission.key);
       }
     }
+    const roleSite = user.locationId ? null : await locationForRoleNames(this.prisma, roles);
     request.user = {
       id: user.id,
       name: user.name,
       email: user.email,
       roles,
       permissions,
+      locationId: user.locationId ?? roleSite?.id ?? null,
+      locationName: user.location?.name ?? roleSite?.name ?? null,
     };
 
     const required = this.reflector.getAllAndOverride<string[]>(PERMISSIONS_KEY, [

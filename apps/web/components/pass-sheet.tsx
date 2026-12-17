@@ -1,11 +1,16 @@
 'use client';
 
+import { formatMobileDisplay } from '../lib/phone';
+import { LOGO_SRC } from './brand';
+
 export type PassPreview = {
   registrationId: string;
   registrationNo: string;
   name: string;
   company: string;
+  mobile: string;
   hostName: string;
+  departmentName: string;
   purpose: string;
   visitDate: string;
   validUntil: string;
@@ -13,50 +18,32 @@ export type PassPreview = {
   qrDataUrl: string;
 };
 
+export type PassEntry = { pass: PassPreview; photoSrc?: string; signatureSrc?: string };
+
+/** One visitor ID, or a whole group's IDs printed together. */
 export function PassSheet({
   pass,
   onClose,
   photoSrc,
+  signatureSrc,
+  more = [],
 }: {
   pass: PassPreview;
   onClose: () => void;
   photoSrc?: string;
+  signatureSrc?: string;
+  /** The other people in the group, each with their own ID. */
+  more?: PassEntry[];
 }) {
+  const entries: PassEntry[] = [{ pass, photoSrc, signatureSrc }, ...more];
   return (
     <section className="pass-sheet">
-      <article className="pass-card">
-        <img className="pass-logo" src="/company-logo.svg" alt="Company logo" />
-        <p className="pass-location">{pass.locationName}</p>
-        {photoSrc ? <img className="pass-photo" src={photoSrc} alt="" /> : null}
-        <h2>{pass.name}</h2>
-        <p>{pass.company}</p>
-        <dl>
-          <div>
-            <dt>Registration</dt>
-            <dd className="mono">{pass.registrationNo}</dd>
-          </div>
-          <div>
-            <dt>Host</dt>
-            <dd>{pass.hostName}</dd>
-          </div>
-          <div>
-            <dt>Purpose</dt>
-            <dd>{pass.purpose}</dd>
-          </div>
-          <div>
-            <dt>Visit date</dt>
-            <dd>{formatDay(pass.visitDate)}</dd>
-          </div>
-          <div>
-            <dt>Valid until</dt>
-            <dd>{formatInstant(pass.validUntil)}</dd>
-          </div>
-        </dl>
-        <img className="pass-qr" src={pass.qrDataUrl} alt="" />
-      </article>
+      {entries.map((entry) => (
+        <PassCard key={entry.pass.registrationId || entry.pass.registrationNo} pass={entry.pass} photoSrc={entry.photoSrc} signatureSrc={entry.signatureSrc} />
+      ))}
       <div className="no-print actions">
         <button className="btn btn-primary" type="button" onClick={() => window.print()}>
-          Print visitor ID
+          {entries.length > 1 ? `Print ${entries.length} visitor IDs` : 'Print visitor ID'}
         </button>
         <button className="btn btn-secondary" type="button" onClick={onClose}>
           Close
@@ -66,22 +53,62 @@ export function PassSheet({
   );
 }
 
-function formatDay(value: string) {
-  const [year, month, date] = value.split('-').map(Number);
-  if (!year || !month || !date) return value;
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(
-    new Date(year, month - 1, date),
+function PassCard({ pass, photoSrc, signatureSrc }: PassEntry) {
+  return (
+    <article className="pass-card">
+      <img className="pass-logo" src={LOGO_SRC} alt="Refex One" />
+      <p className="pass-title">VISITOR PASS</p>
+      {photoSrc ? <img className="pass-photo" src={photoSrc} alt="" /> : null}
+      <h2>{pass.name.toUpperCase()}</h2>
+      <p className="pass-id">Visitor ID: {pass.registrationNo}</p>
+      <h3 className="pass-section">Visitor Details</h3>
+      <dl>
+        <div>
+          <dt>Company</dt>
+          <dd>{pass.company}</dd>
+        </div>
+        <div>
+          <dt>Mobile</dt>
+          <dd>{formatMobile(pass.mobile)}</dd>
+        </div>
+        <div>
+          <dt>Purpose</dt>
+          <dd>{pass.purpose}</dd>
+        </div>
+        <div>
+          <dt>Host</dt>
+          <dd>{pass.hostName}</dd>
+        </div>
+        <div>
+          <dt>Department</dt>
+          <dd>{pass.departmentName || '-'}</dd>
+        </div>
+        <div>
+          <dt>Date</dt>
+          <dd>{formatDay(pass.visitDate)}</dd>
+        </div>
+        {signatureSrc ? (
+          <div>
+            <dt>Signature</dt>
+            <dd>
+              <img className="pass-signature" src={signatureSrc} alt="" />
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+    </article>
   );
 }
 
-function formatInstant(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** 11-Dec-2026 */
+function formatDay(value: string) {
+  const [year, month, date] = value.split('-').map(Number);
+  if (!year || !month || !date) return value;
+  return `${String(date).padStart(2, '0')}-${MONTHS[month - 1]}-${year}`;
+}
+
+function formatMobile(value: string) {
+  return formatMobileDisplay(value);
 }

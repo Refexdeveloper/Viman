@@ -25,7 +25,7 @@ Index: `status`.
 | name | Unique |
 | created_at, updated_at | |
 
-Seeded names: Super Administrator, Administrator, HR, Reception, Security, Employee.
+Seeded names: Super Administrator, Administrator, HR, Reception, Towers, Bazullah, Employee.
 
 ## permissions
 

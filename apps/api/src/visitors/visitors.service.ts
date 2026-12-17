@@ -1,26 +1,117 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalState, IdProofType, Prisma, RegistrationStatus } from '@prisma/client';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { createReadStream } from 'fs';
 import { copyFile, readFile } from 'fs/promises';
 import { networkInterfaces } from 'os';
 import { AuditService } from '../audit/audit.service';
 import { HOST_APPROVAL_KEY, isApprovalOn } from '../host-approval';
 import { AuthUser } from '../common/auth-user';
+import { decryptIdProof, isReplacementIdProof, maskIdProof, sealIdProofFields } from '../common/id-proof-crypto';
+import { ID_PROOF_VIEW_KEY, isIdProofViewDecrypted } from '../common/id-proof-settings';
+import { maskMobile, normalizeMobile } from '../common/phone';
 import { canHost } from '../employees/map-employee';
+import { LocationsService } from '../locations/locations.service';
+import { MailService } from '../mail/mail.service';
+import { OtpService } from '../otp/otp.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CheckVisitDto, SaveRegistrationDto } from './dto/registration.dto';
+import { CheckVisitDto, GroupMemberDto, SaveRegistrationDto } from './dto/registration.dto';
 import { cleanToken, hashToken, newToken, qrDataUrl, readValidityHours, VALIDITY_KEY, validUntil } from './pass';
+import { FaceService } from './face/face.service';
+import { StrongFaceSuggestion } from './face/policy';
 import { decodePhoto, photoPath, savePhoto } from './photo';
+import { decodeSignature, saveSignature, signaturePath } from './signature';
 
 const PAGE_SIZE = 25;
 const registrationInclude = {
   visitor: true,
   purpose: true,
   host: true,
+  location: true,
 } satisfies Prisma.VisitorRegistrationInclude;
 
 type RegistrationRow = Prisma.VisitorRegistrationGetPayload<{ include: typeof registrationInclude }>;
+type Photo = ReturnType<typeof decodePhoto>;
+
+type RegistrationData = {
+  purposeId: string;
+  customPurpose: string;
+  hostEmployeeId: string;
+  department: string;
+  visitorCount: number;
+  arrivalTime: string;
+  remarks: string;
+  idProofType: IdProofType;
+  idProofNumber: string;
+  idProofName: string;
+  locationId: string;
+  groupId: string | null;
+  isGroupLead: boolean;
+  approvalState?: ApprovalState;
+  decidedAt?: null;
+};
+
+type PhotoGeo = { latitude: number; longitude: number };
+type Member = {
+  name: string;
+  mobile: string;
+  email: string;
+  company: string;
+  photo: Photo | null;
+  photoGeo: PhotoGeo | null;
+  faceMatchConsent: boolean | undefined;
+  signature: ReturnType<typeof decodeSignature> | null;
+};
+
+/** Checks the other people in a group. Their count must match visitorCount. */
+function readMembers(input: SaveRegistrationDto, lead: { mobile: string; company: string }): Member[] {
+  const given: GroupMemberDto[] = input.members ?? [];
+  const expected = given.length + 1;
+  if (input.visitorCount !== expected) {
+    throw new BadRequestException(
+      input.visitorCount > expected
+        ? 'Add the details of every visitor in the group.'
+        : 'The number of visitors does not match the group list.',
+    );
+  }
+  const seen = new Set<string>([lead.mobile]);
+  return given.map((entry, index) => {
+    const label = `Visitor ${index + 2}`;
+    const name = entry.name.trim();
+    if (!name) throw new BadRequestException(`${label}: enter the name.`);
+    const mobile = normalizeMobile(entry.mobile);
+    if (!mobile) throw new BadRequestException(`${label}: enter a valid mobile number.`);
+    if (seen.has(mobile)) {
+      throw new BadRequestException(`${label}: this mobile number is already used in the group.`);
+    }
+    seen.add(mobile);
+    const email = (entry.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException(`${label}: enter a valid email.`);
+    }
+    if (!entry.photo?.trim()) throw new BadRequestException(`${label}: take a photograph.`);
+    let photo: Photo | null = null;
+    let photoGeo: PhotoGeo | null = null;
+    if (entry.photo?.trim()) {
+      try {
+        photo = decodePhoto(entry.photo);
+      } catch {
+        throw new BadRequestException(`${label}: the photograph could not be read.`);
+      }
+      photoGeo = readPhotoGeo(entry.photoLatitude, entry.photoLongitude, label);
+    }
+    return {
+      name,
+      mobile,
+      email,
+      company: (entry.company ?? '').trim() || lead.company,
+      photo,
+      photoGeo,
+      faceMatchConsent: entry.faceMatchConsent,
+      signature: readSignature(entry.signature, label),
+    };
+  });
+}
 
 @Injectable()
 export class VisitorsService {
@@ -30,32 +121,61 @@ export class VisitorsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly locations: LocationsService,
+    private readonly mail: MailService,
+    private readonly otp: OtpService,
+    private readonly faces: FaceService,
   ) {}
 
-  async list(rawPage: number) {
+  async list(rawPage: number, actor: AuthUser, requestedLocation?: string, board = false) {
     const page = rawPage > 0 ? rawPage : 1;
-    const where = { status: RegistrationStatus.OPEN };
+    const locationId = await this.locations.scope(actor, requestedLocation);
+    const today = new Date();
+    const startOfToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const where: Prisma.VisitorRegistrationWhereInput = board
+      ? {
+          ...(locationId ? { locationId } : {}),
+          OR: [
+            { status: { in: [RegistrationStatus.OPEN, RegistrationStatus.CHECKED_IN] } },
+            {
+              status: RegistrationStatus.CHECKED_OUT,
+              OR: [{ checkedOutAt: { gte: startOfToday } }, { visitDate: { gte: startOfToday } }],
+            },
+          ],
+        }
+      : {
+          status: RegistrationStatus.OPEN,
+          ...(locationId ? { locationId } : {}),
+        };
     const [total, rows] = await Promise.all([
       this.prisma.visitorRegistration.count({ where }),
       this.prisma.visitorRegistration.findMany({
         where,
         include: registrationInclude,
         orderBy: [{ visitDate: 'desc' }, { createdAt: 'desc' }],
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
+        skip: board ? 0 : (page - 1) * PAGE_SIZE,
+        take: board ? 80 : PAGE_SIZE,
       }),
     ]);
-    return { total, page, pageSize: PAGE_SIZE, registrations: rows.map(toRegistration) };
+    const reveal = await this.proofReveal();
+    return { total, page, pageSize: PAGE_SIZE, registrations: rows.map((row) => toRegistration(row, reveal)) };
   }
 
-  async hosts(rawQuery: string) {
+  async hostsFor(rawQuery: string, actor: AuthUser, requestedLocation?: string) {
+    const locationId = await this.locations.require(actor, requestedLocation);
+    return this.hosts(rawQuery, locationId);
+  }
+
+  /** Active employees at one site who can host a visitor. */
+  async hosts(rawQuery: string, locationId: string) {
     const q = rawQuery.trim();
     if (q.length < 2) return { hosts: [] };
-    const contains = { contains: q, mode: 'insensitive' as const };
+    const contains = { contains: q };
     const rows = await this.prisma.employee.findMany({
       where: {
         employmentStatus: '1',
         dateOfExit: null,
+        locationId,
         OR: [{ employeeCode: contains }, { firstName: contains }, { lastName: contains }, { departmentName: contains }],
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
@@ -71,9 +191,38 @@ export class VisitorsService {
     };
   }
 
-  async phoneInvite(rawOrigin: string) {
-    const url = registrationUrl(rawOrigin);
-    return { url, qrDataUrl: url ? await qrDataUrl(url) : '' };
+  async publicRegisterLink(locationId: string, pageOrigin: string, apiOrigin: string, ip: string) {
+    this.guardPublic(ip, 'register-link');
+    const id = await this.locations.requirePublic(locationId);
+    const location = await this.prisma.location.findUniqueOrThrow({ where: { id } });
+    const page = pickDeskOrigin(pageOrigin);
+    const api = pickDeskOrigin(apiOrigin);
+    const sameHost = page && api && safeHost(page) !== '' && safeHost(page) === safeHost(api);
+    const url = page && api
+      ? sameHost
+        ? `${page}/?location=${encodeURIComponent(location.code.toLowerCase())}`
+        : `${page}/?location=${encodeURIComponent(location.code.toLowerCase())}&api=${encodeURIComponent(api)}`
+      : '';
+    return {
+      url,
+      locationName: location.name,
+      locationCode: location.code,
+      qrDataUrl: url ? await qrDataUrl(url) : '',
+    };
+  }
+
+  async phoneInvite(rawOrigin: string, actor: AuthUser, requestedLocation?: string) {
+    const locationId = await this.locations.require(actor, requestedLocation);
+    const location = await this.prisma.location.findUniqueOrThrow({ where: { id: locationId } });
+    const url = registrationUrl(location.code, rawOrigin);
+    return {
+      url,
+      locationName: location.name,
+      locationCode: location.code,
+      /** Same host as the QR, via Next `/backend` proxy — phones need only the web address. */
+      apiBase: url ? apiBaseFromRegistrationUrl(url) : '',
+      qrDataUrl: url ? await qrDataUrl(url) : '',
+    };
   }
 
   async publicPurposes() {
@@ -86,17 +235,17 @@ export class VisitorsService {
     };
   }
 
-  async publicHosts(query: string, ip: string) {
+  async publicHosts(query: string, locationId: string | undefined, ip: string) {
     this.guardPublic(ip, 'hosts');
-    return this.hosts(query);
+    return this.hosts(query, await this.locations.requirePublic(locationId));
   }
 
   async publicVisitorSearch(rawQuery: string, ip: string) {
     this.guardPublic(ip, 'lookup');
-    const q = rawQuery.trim();
-    if (q.length < 2) return { visitors: [] };
+    const mobile = normalizeMobile(rawQuery);
+    if (!mobile) return { visitors: [] };
     const rows = await this.prisma.visitor.findMany({
-      where: { name: { contains: q, mode: 'insensitive' } },
+      where: { mobile },
       orderBy: [{ name: 'asc' }],
       take: 20,
       select: { id: true, name: true, mobile: true },
@@ -106,8 +255,53 @@ export class VisitorsService {
         id: row.id,
         name: row.name,
         mobileMasked: maskMobile(row.mobile),
+        /** True when the search was the visitor's full mobile, so the client can unlock details without a second confirm. */
+        mobileMatch: !!mobile && row.mobile === mobile,
       })),
     };
+  }
+
+  /**
+   * Staff lookup for a returning visitor. Name or mobile; details are shown in full
+   * because reception already sees the person at the desk.
+   */
+  async findVisitors(rawQuery: string, actor: AuthUser) {
+    if (!actor.permissions.has('visitors.create') && !actor.permissions.has('visitors.view')) {
+      return { visitors: [] };
+    }
+    const q = rawQuery.trim();
+    if (q.length < 2) return { visitors: [] };
+    const mobile = normalizeMobile(q);
+    const digits = q.replace(/\D/g, '');
+    const rows = await this.prisma.visitor.findMany({
+      where: mobile
+        ? { mobile }
+        : digits.length >= 4
+          ? { OR: [{ name: { contains: q } }, { mobile: { contains: digits } }] }
+          : { name: { contains: q } },
+      orderBy: [{ name: 'asc' }],
+      take: 20,
+    });
+    const visitors = await Promise.all(
+      rows.map(async (visitor) => {
+        const photoRow = await this.prisma.visitorRegistration.findFirst({
+          where: { visitorId: visitor.id, photoFile: { not: null } },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true, photoFile: true },
+        });
+        return {
+          id: visitor.id,
+          name: visitor.name,
+          mobile: visitor.mobile,
+          email: visitor.email,
+          personalEmail: visitor.personalEmail,
+          company: visitor.company,
+          photoRegistrationId: photoRow?.id ?? null,
+          photo: await photoDataUrl(photoRow?.photoFile),
+        };
+      }),
+    );
+    return { visitors };
   }
 
   async publicVisitorMatch(visitorId: string, rawMobile: string, ip: string) {
@@ -138,11 +332,13 @@ export class VisitorsService {
         name: visitor.name,
         mobile: visitor.mobile,
         email: visitor.email,
+        personalEmail: visitor.personalEmail,
         company: visitor.company,
         photo: await photoDataUrl(photoRow?.photoFile),
       },
       visit: open
         ? {
+            locationId: open.locationId,
             purposeId: open.purposeId,
             customPurpose: open.customPurpose,
             hostEmployeeId: open.hostEmployeeId,
@@ -157,19 +353,66 @@ export class VisitorsService {
     };
   }
 
-  async publicSave(input: SaveRegistrationDto, ip: string) {
-    this.guardPublic(ip, 'register');
-    const result = await this.save(input, null, ip, 'phone');
-    if (result.pass) return result;
-    const pass = await this.issuePass(result.registration.id, null, ip);
-    return { ...result, pass };
+  /**
+   * A photograph can fill a returning visit when the match is strong.
+   * A weak match is not returned. Nothing is checked in.
+   */
+  async publicFaceMatch(photo: string, locationId: string, ip: string) {
+    this.guardPublic(ip, 'face');
+    const locationIdChecked = await this.locations.requirePublic(locationId);
+    const result = await this.faces.suggest(photo, locationIdChecked, null, ip);
+    const strong = result.suggestions.filter((item): item is StrongFaceSuggestion => item.band === 'strong' && item.canConfirm && item.autoCheckIn === false);
+    if (strong.length === 1) {
+      const filled = await this.publicVisitorMatch(strong[0].visitorId, strong[0].mobile, ip);
+      return { ...filled, band: 'strong' as const, note: 'Details filled from the strong match. A face match does not check anyone in.' };
+    }
+    return {
+      note: strong.length > 1 ? 'More than one person matches. Choose the visitor.' : result.note,
+      choices: strong.map((item) => ({
+        visitorId: item.visitorId,
+        name: item.name,
+        mobile: item.mobile,
+        mobileMasked: maskMobile(item.mobile),
+        band: item.band,
+        canConfirm: true as const,
+        autoCheckIn: false as const,
+      })),
+    };
   }
 
+  async publicSave(input: SaveRegistrationDto, ip: string) {
+    this.guardPublic(ip, 'register');
+    // A visitor can save only after the code they typed matches the one that was sent.
+    this.otp.assertMatches(input.mobileProof, input.mobile, input.email, input.otp);
+    const result = await this.save(input, null, ip, 'phone');
+    this.otp.forget(input.mobileProof);
+    const pass = result.pass ?? (await this.issuePass(result.registration.id, null, ip));
+    const members = await Promise.all(
+      result.members.map(async (member) => ({
+        ...member,
+        pass: member.pass ?? (await this.issuePass(member.registration.id, null, ip)),
+      })),
+    );
+    return { ...result, pass, members };
+  }
+
+  /**
+   * Saves one visit. When visitorCount is more than 1, `members` holds the other
+   * people in the group. Every person gets their own registration, number, and pass,
+   * and all of them share one groupId.
+   */
   async save(input: SaveRegistrationDto, actor: AuthUser | null, ip: string, channel: 'desk' | 'phone' = 'desk') {
+    const locationId = actor
+      ? await this.locations.require(actor, input.locationId)
+      : await this.locations.requirePublic(input.locationId);
     const mobile = normalizeMobile(input.mobile);
     if (!mobile) throw new BadRequestException('Enter a valid mobile number.');
     const email = input.email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid email.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid work email.');
+    const personalEmail = (input.personalEmail ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)) {
+      throw new BadRequestException('Enter a valid personal email.');
+    }
     const visitDate = parseVisitDate(input.visitDate);
     const arrivalTime = input.arrivalTime.trim();
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(arrivalTime)) throw new BadRequestException('Enter the arrival time.');
@@ -178,6 +421,12 @@ export class VisitorsService {
     if (!name) throw new BadRequestException('Enter the visitor name.');
     if (!company) throw new BadRequestException('Enter the company.');
     const remarks = (input.remarks ?? '').trim();
+    if (!remarks) throw new BadRequestException('Enter the remarks.');
+    const acceptedProofs = new Set(['DRIVING_LICENCE', 'PAN_CARD', 'VOTER_ID']);
+    if (!input.idProofType || !acceptedProofs.has(input.idProofType)) {
+      throw new BadRequestException('Choose a Driving Licence, PAN Card, or Election Voter ID.');
+    }
+    const members = readMembers(input, { mobile, company });
 
     const [purpose, host] = await Promise.all([
       this.prisma.visitPurpose.findUnique({ where: { id: input.purposeId } }),
@@ -187,27 +436,84 @@ export class VisitorsService {
     const customPurpose = (input.customPurpose ?? '').trim();
     if (purpose.isOther && customPurpose.length < 2) throw new BadRequestException('Enter the purpose.');
     if (!host || !canHost(host)) throw new BadRequestException('Choose a host who is active.');
+    if (host.locationId !== locationId) throw new BadRequestException('Choose a host who works at this location.');
     const department = host.departmentName || host.departmentCode;
     if (!department) throw new BadRequestException('Choose a host with a department.');
 
     const photo = input.photo?.trim() ? decodePhotoOrThrow(input.photo) : null;
+    const photoGeo = photo ? readPhotoGeo(input.photoLatitude, input.photoLongitude) : null;
     const submittedId = (input.idProofNumber ?? '').trim();
-    const replacingId = submittedId.length > 0 && !submittedId.includes('•');
-    const issuedToken = newToken();
+    const replacingId = isReplacementIdProof(submittedId);
+    const submittedProofName = (input.idProofName ?? '').trim();
+    if (submittedId.length < 4 || submittedId.length > 30) throw new BadRequestException('Enter the ID proof number.');
+    if (/^\d{12}$/.test(submittedId.replace(/\D/g, ''))) throw new BadRequestException('Aadhaar is not accepted.');
+    if (!submittedProofName) throw new BadRequestException('Enter the name on the ID proof.');
     const approvalOn = await this.approvalEnabled();
     const approvalUpdate = approvalOn ? { approvalState: ApprovalState.PENDING, decidedAt: null } : {};
 
     const proofVisitorId = this.readProof(input.proof);
     const saved = await this.prisma.$transaction(async (tx) => {
+      const write = async (
+        visitorId: string,
+        existing: RegistrationRow | null,
+        data: RegistrationData,
+        token: string,
+      ) => {
+        if (existing) {
+          const updated = await tx.visitorRegistration.update({
+            where: { id: existing.id },
+            data,
+            include: registrationInclude,
+          });
+          await this.audit.record(
+            {
+              actorUserId: actor?.id ?? null,
+              action: 'visitor_register',
+              entityType: 'visitor_registration',
+              entityId: updated.id,
+              metadata: { registrationNo: updated.registrationNo, continued: true, channel, locationId },
+              ipAddress: ip,
+            },
+            tx,
+          );
+          return { row: updated, continued: true, token: null as string | null };
+        }
+        const registrationNo = await nextNumber(tx);
+        const created = await tx.visitorRegistration.create({
+          data: {
+            ...data,
+            registrationNo,
+            visitorId,
+            visitDate,
+            status: RegistrationStatus.OPEN,
+            tokenHash: hashToken(token),
+            tokenIssuedAt: new Date(),
+          },
+          include: registrationInclude,
+        });
+        await this.audit.record(
+          {
+            actorUserId: actor?.id ?? null,
+            action: 'visitor_register',
+            entityType: 'visitor_registration',
+            entityId: created.id,
+            metadata: { registrationNo, continued: false, channel, locationId },
+            ipAddress: ip,
+          },
+          tx,
+        );
+        return { row: created, continued: false, token: token as string | null };
+      };
+
       const visitor = proofVisitorId
-        ? await this.updateProvedVisitor(tx, proofVisitorId, { name, mobile, email, company })
+        ? await this.updateProvedVisitor(tx, proofVisitorId, { name, mobile, email, personalEmail, company })
         : await tx.visitor.upsert({
             where: { mobile },
-            create: { name, mobile, email, company },
-            update: { name, email, company },
+            create: { name, mobile, email, personalEmail, company },
+            update: { name, email, personalEmail, company },
           });
       const existing = await tx.visitorRegistration.findFirst({
-        where: { visitorId: visitor.id, visitDate, status: RegistrationStatus.OPEN },
+        where: { visitorId: visitor.id, visitDate, locationId, status: RegistrationStatus.OPEN },
         include: registrationInclude,
       });
       if (replacingId && submittedId.length < 4) throw new BadRequestException('Enter the ID proof number.');
@@ -221,7 +527,14 @@ export class VisitorsService {
         if (!earlier) throw new BadRequestException('Take a photograph.');
       }
 
-      const data = {
+      // Editing one person of an existing group (no member list) keeps them in that group.
+      const groupId =
+        members.length > 0
+          ? existing?.groupId ?? randomUUID()
+          : existing && !existing.isGroupLead
+            ? existing.groupId
+            : null;
+      const shared = {
         purposeId: purpose.id,
         customPurpose: purpose.isOther ? customPurpose : '',
         hostEmployeeId: host.id,
@@ -229,84 +542,196 @@ export class VisitorsService {
         visitorCount: input.visitorCount,
         arrivalTime,
         remarks,
-        idProofType: (input.idProofType as IdProofType | undefined) ?? existing?.idProofType ?? IdProofType.OTHER,
-        idProofNumber: replacingId ? submittedId : existing?.idProofNumber ?? '',
+        locationId,
+        groupId,
         ...approvalUpdate,
       };
-      if (existing) {
-        const updated = await tx.visitorRegistration.update({
-          where: { id: existing.id },
-          data,
+      const lead = await write(
+        visitor.id,
+        existing,
+        {
+          ...shared,
+          isGroupLead: members.length > 0,
+          idProofType: (input.idProofType as IdProofType | undefined) ?? existing?.idProofType ?? IdProofType.OTHER,
+          // Encrypt-on-write: new number + proof name are AES-GCM when the key is set. Legacy plaintext stays until replaced.
+          ...sealIdProofFields(
+            submittedId,
+            submittedProofName,
+            existing?.idProofNumber ?? '',
+            existing?.idProofName ?? '',
+          ),
+        },
+        newToken(),
+      );
+
+      const others: {
+        row: RegistrationRow;
+        continued: boolean;
+        token: string | null;
+        photo: Photo | null;
+        photoGeo: PhotoGeo | null;
+        faceMatchConsent: boolean | undefined;
+        signature: ReturnType<typeof decodeSignature> | null;
+      }[] = [];
+      for (const member of members) {
+        const memberVisitor = await tx.visitor.upsert({
+          where: { mobile: member.mobile },
+          create: { name: member.name, mobile: member.mobile, email: member.email, company: member.company },
+          update: { name: member.name, company: member.company, ...(member.email ? { email: member.email } : {}) },
+        });
+        const memberExisting = await tx.visitorRegistration.findFirst({
+          where: { visitorId: memberVisitor.id, visitDate, locationId, status: RegistrationStatus.OPEN },
           include: registrationInclude,
         });
-        await this.audit.record(
+        const written = await write(
+          memberVisitor.id,
+          memberExisting,
           {
-            actorUserId: actor?.id ?? null,
-            action: 'visitor_register',
-            entityType: 'visitor_registration',
-            entityId: updated.id,
-            metadata: { registrationNo: updated.registrationNo, continued: true, channel },
-            ipAddress: ip,
+            ...shared,
+            isGroupLead: false,
+            idProofType: memberExisting?.idProofType ?? IdProofType.OTHER,
+            idProofNumber: memberExisting?.idProofNumber ?? '',
+            idProofName: memberExisting?.idProofName ?? '',
           },
-          tx,
+          newToken(),
         );
-        return { row: updated, continued: true, token: null as string | null };
+        others.push({
+          ...written,
+          photo: member.photo,
+          photoGeo: member.photoGeo,
+          faceMatchConsent: member.faceMatchConsent,
+          signature: member.signature,
+        });
       }
-      const registrationNo = await nextNumber(tx);
-      const created = await tx.visitorRegistration.create({
-        data: {
-          ...data,
-          registrationNo,
-          visitorId: visitor.id,
-          visitDate,
-          status: RegistrationStatus.OPEN,
-          tokenHash: hashToken(issuedToken),
-          tokenIssuedAt: new Date(),
-        },
-        include: registrationInclude,
-      });
-      await this.audit.record(
-        {
-          actorUserId: actor?.id ?? null,
-          action: 'visitor_register',
-          entityType: 'visitor_registration',
-          entityId: created.id,
-          metadata: { registrationNo, continued: false, channel },
-          ipAddress: ip,
-        },
-        tx,
-      );
-      return { row: created, continued: false, token: issuedToken };
+      return { lead, others };
     });
 
+    let leadRow = saved.lead.row;
     if (photo) {
       try {
-        const fileName = await savePhoto(saved.row.id, photo);
-        saved.row = await this.prisma.visitorRegistration.update({
-          where: { id: saved.row.id },
-          data: { photoFile: fileName },
+        const fileName = await savePhoto(leadRow.id, photo);
+        leadRow = await this.prisma.visitorRegistration.update({
+          where: { id: leadRow.id },
+          data: photoUpdate(fileName, photoGeo!),
           include: registrationInclude,
         });
       } catch {
         throw new BadRequestException('The photograph could not be saved.');
       }
-    } else if (proofVisitorId && !saved.row.photoFile) {
-      const reused = await this.reusePhoto(saved.row);
-      if (reused) saved.row = reused;
+    } else if (proofVisitorId && !leadRow.photoFile) {
+      const reused = await this.reusePhoto(leadRow);
+      if (reused) leadRow = reused;
     }
+    leadRow = await this.storeSignature(leadRow, input.signature);
+    const leadFace = await this.rememberFace(leadRow, photo, input.faceMatchConsent, actor, ip);
     if (input.proof) this.visitorProofs.delete(input.proof);
 
-    const pass = saved.token ? await this.passFor(saved.row, saved.token) : null;
-    return { continued: saved.continued, registration: toRegistration(saved.row), pass };
+    const reveal = await this.proofReveal();
+    const memberResults: {
+      registration: ReturnType<typeof toRegistration>;
+      pass: Awaited<ReturnType<VisitorsService['passFor']>> | null;
+    }[] = [];
+    const savedRows: { row: RegistrationRow; continued: boolean }[] = [{ row: leadRow, continued: saved.lead.continued }];
+    for (const other of saved.others) {
+      let row = other.row;
+      if (other.photo) {
+        try {
+          const fileName = await savePhoto(row.id, other.photo);
+          row = await this.prisma.visitorRegistration.update({
+            where: { id: row.id },
+            data: photoUpdate(fileName, other.photoGeo!),
+            include: registrationInclude,
+          });
+        } catch {
+          throw new BadRequestException('The photograph could not be saved.');
+        }
+      }
+      row = await this.storeSignature(row, other.signature);
+      await this.rememberFace(row, other.photo, other.faceMatchConsent, actor, ip);
+      savedRows.push({ row, continued: other.continued });
+      memberResults.push({
+        registration: toRegistration(row, reveal),
+        pass: other.token ? await this.passFor(row, other.token) : null,
+      });
+    }
+
+    const pass = saved.lead.token ? await this.passFor(leadRow, saved.lead.token) : null;
+
+    // Tell the host and the Front Desk about people who are newly registered. Not awaited:
+    // a mail problem must never hold up or fail a registration.
+    const fresh = savedRows.filter((item) => !item.continued).map((item) => item.row);
+    if (fresh.length > 0) {
+      const first = fresh[0];
+      void this.mail.notifyRegistration({
+        locationName: first.location.name,
+        channel,
+        visitDate: first.visitDate.toISOString().slice(0, 10),
+        arrivalTime: first.arrivalTime,
+        purpose: first.purpose.isOther ? first.customPurpose : first.purpose.name,
+        company: first.visitor.company,
+        remarks: first.remarks,
+        hostName: personName(first.host.firstName, first.host.lastName),
+        hostEmail: first.host.email,
+        visitors: fresh.map((row) => ({
+          name: row.visitor.name,
+          mobile: row.visitor.mobile,
+          registrationNo: row.registrationNo,
+        })),
+      });
+    }
+
+    return {
+      continued: saved.lead.continued,
+      registration: toRegistration(leadRow, reveal),
+      pass,
+      members: memberResults,
+      face: leadFace,
+    };
   }
 
-  async search(rawQuery: string) {
+  /**
+   * Staff-only returning-visitor suggestion. A strong match is confirmed on the form.
+   * Check-in stays on the pass token or registration id; this method does not change visit status.
+   */
+  async suggestFace(
+    input: { photo: string; locationId: string; faceMatchConsent: true },
+    actor: AuthUser,
+    ip: string,
+  ) {
+    const locationId = await this.locations.require(actor, input.locationId);
+    return this.faces.suggest(input.photo, locationId, actor.id, ip);
+  }
+
+  private rememberFace(
+    row: RegistrationRow,
+    photo: Photo | null,
+    consent: boolean | undefined,
+    actor: AuthUser | null,
+    ip: string,
+  ) {
+    return this.faces.apply({
+      registrationId: row.id,
+      registrationNo: row.registrationNo,
+      visitorId: row.visitorId,
+      locationId: row.locationId,
+      photo,
+      photoFile: row.photoFile,
+      idProofType: row.idProofType,
+      consent,
+      actorUserId: actor?.id ?? null,
+      ip,
+    });
+  }
+
+  async search(rawQuery: string, actor: AuthUser, requestedLocation?: string) {
     const q = rawQuery.trim();
     if (q.length < 2) return { visits: [] };
-    const contains = { contains: q, mode: 'insensitive' as const };
+    const locationId = await this.locations.scope(actor, requestedLocation);
+    const contains = { contains: q };
     const digits = q.replace(/\D/g, '');
     const rows = await this.prisma.visitorRegistration.findMany({
       where: {
+        ...(locationId ? { locationId } : {}),
         OR: [
           { registrationNo: contains },
           { visitor: { name: contains } },
@@ -321,9 +746,10 @@ export class VisitorsService {
     return { visits: rows.map((row) => toVisit(row, hours, approvalOn)) };
   }
 
-  async onSite() {
+  async onSite(actor: AuthUser, requestedLocation?: string) {
+    const locationId = await this.locations.scope(actor, requestedLocation);
     const rows = await this.prisma.visitorRegistration.findMany({
-      where: { status: RegistrationStatus.CHECKED_IN },
+      where: { status: RegistrationStatus.CHECKED_IN, ...(locationId ? { locationId } : {}) },
       include: registrationInclude,
       orderBy: { checkedInAt: 'asc' },
     });
@@ -336,7 +762,9 @@ export class VisitorsService {
       where: { id },
       include: registrationInclude,
     });
-    if (!row) throw new NotFoundException('Registration was not found.');
+    if (!row || (actor && !this.locations.canSee(actor, row.locationId))) {
+      throw new NotFoundException('Registration was not found.');
+    }
     if (row.status !== RegistrationStatus.OPEN) {
       throw new BadRequestException('A pass can be printed before check-in.');
     }
@@ -363,19 +791,26 @@ export class VisitorsService {
     return this.passFor(updated, token);
   }
 
-  async lookup(input: CheckVisitDto) {
+  async lookup(input: CheckVisitDto, actor: AuthUser) {
     const token = cleanToken(input.token ?? '');
     if (!token) throw new BadRequestException('This pass was not found.');
     const row = await this.prisma.visitorRegistration.findUnique({
       where: { tokenHash: hashToken(token) },
       include: registrationInclude,
     });
-    if (!row) throw new BadRequestException('This pass was not found.');
+    // A pass from another site is reported as not found so its existence is not revealed.
+    if (!row || !this.locations.canSee(actor, row.locationId)) {
+      throw new BadRequestException('This pass was not found.');
+    }
     return { visit: toVisit(row, await this.validityHours(), await this.approvalEnabled()) };
   }
 
+  /**
+   * Check-in is the pass token or the registration id. A face suggestion is not accepted here,
+   * including a weak match.
+   */
   async checkIn(input: CheckVisitDto, actor: AuthUser, ip: string) {
-    const row = await this.findVisit(input);
+    const row = await this.findVisit(input, actor);
     if (row.status === RegistrationStatus.CHECKED_IN) {
       throw new BadRequestException('This visitor is already checked in.');
     }
@@ -420,7 +855,7 @@ export class VisitorsService {
   }
 
   async checkOut(input: CheckVisitDto, actor: AuthUser, ip: string) {
-    const row = await this.findVisit(input);
+    const row = await this.findVisit(input, actor);
     if (row.status === RegistrationStatus.CHECKED_OUT) {
       throw new BadRequestException('This visit is already checked out.');
     }
@@ -456,17 +891,18 @@ export class VisitorsService {
 
   async passFor(row: RegistrationRow, token: string) {
     const hours = await this.validityHours();
-    const location = await this.prisma.systemSetting.findUnique({ where: { key: 'location_name' } });
     return {
       registrationId: row.id,
       registrationNo: row.registrationNo,
       name: row.visitor.name,
       company: row.visitor.company,
+      mobile: row.visitor.mobile,
       hostName: personName(row.host.firstName, row.host.lastName),
+      departmentName: row.host.departmentName,
       purpose: row.purpose.isOther ? row.customPurpose : row.purpose.name,
       visitDate: row.visitDate.toISOString().slice(0, 10),
       validUntil: validUntil(row.visitDate, row.arrivalTime, hours).toISOString(),
-      locationName: location?.value || 'Head office',
+      locationName: row.location.name,
       qrDataUrl: await qrDataUrl(token),
       token,
     };
@@ -485,7 +921,7 @@ export class VisitorsService {
   private async updateProvedVisitor(
     tx: Prisma.TransactionClient,
     visitorId: string,
-    data: { name: string; mobile: string; email: string; company: string },
+    data: { name: string; mobile: string; email: string; personalEmail: string; company: string },
   ) {
     const current = await tx.visitor.findUnique({ where: { id: visitorId } });
     if (!current) throw new BadRequestException('Search for your name again.');
@@ -509,16 +945,19 @@ export class VisitorsService {
     } catch {
       return null;
     }
+    const previousGeo = photoGeoFromRow(previous);
     return this.prisma.visitorRegistration.update({
       where: { id: row.id },
-      data: { photoFile: fileName },
+      data: previousGeo
+        ? photoUpdate(fileName, previousGeo)
+        : { photoFile: fileName },
       include: registrationInclude,
     });
   }
 
-  private guardPublic(ip: string, action: 'hosts' | 'register' | 'lookup') {
-    const max = action === 'register' ? 8 : 40;
-    const windowMs = action === 'register' ? 15 * 60 * 1000 : 60 * 1000;
+  private guardPublic(ip: string, action: 'hosts' | 'register' | 'lookup' | 'register-link' | 'face') {
+    const max = action === 'register' ? 8 : action === 'face' ? 12 : 40;
+    const windowMs = action === 'register' || action === 'face' ? 15 * 60 * 1000 : 60 * 1000;
     const key = `${action}:${ip || 'unknown'}`;
     const now = Date.now();
     const row = this.publicHits.get(key);
@@ -532,7 +971,7 @@ export class VisitorsService {
     }
   }
 
-  private async findVisit(input: CheckVisitDto) {
+  private async findVisit(input: CheckVisitDto, actor: AuthUser) {
     const token = input.token?.trim() ? cleanToken(input.token) : '';
     if (input.token?.trim() && !token) throw new BadRequestException('This pass was not found.');
     const registrationId = input.registrationId ?? '';
@@ -547,7 +986,7 @@ export class VisitorsService {
           where: { id: registrationId },
           include: registrationInclude,
         });
-    if (!row) {
+    if (!row || !this.locations.canSee(actor, row.locationId)) {
       throw new BadRequestException(token ? 'This pass was not found.' : 'Registration was not found.');
     }
     return row;
@@ -568,6 +1007,12 @@ export class VisitorsService {
     return isApprovalOn(setting?.value);
   }
 
+  /** When false (default), APIs never return decrypted ID proof number/name. */
+  private async proofReveal() {
+    const setting = await this.prisma.systemSetting.findUnique({ where: { key: ID_PROOF_VIEW_KEY } });
+    return isIdProofViewDecrypted(setting?.value);
+  }
+
   private async assertCurrent(row: RegistrationRow) {
     const until = validUntil(row.visitDate, row.arrivalTime, await this.validityHours());
     if (Date.now() > until.getTime()) throw new BadRequestException('This pass has expired.');
@@ -578,9 +1023,38 @@ export class VisitorsService {
     return readValidityHours(setting?.value);
   }
 
-  async photo(id: string) {
+  async signature(id: string, actor: AuthUser) {
     const row = await this.prisma.visitorRegistration.findUnique({ where: { id } });
-    if (!row?.photoFile) throw new NotFoundException('Photograph was not found.');
+    if (!row?.signatureFile || !this.locations.canSee(actor, row.locationId)) {
+      throw new NotFoundException('Signature was not found.');
+    }
+    return {
+      stream: createReadStream(signaturePath(row.signatureFile)),
+      type: 'image/png',
+    };
+  }
+
+  private async storeSignature(row: RegistrationRow, signature: string | { bytes: Buffer } | null | undefined) {
+    const file = typeof signature === 'string' ? readSignature(signature, 'Signature') : signature;
+    if (!file) return row;
+    try {
+      const fileName = await saveSignature(row.id, file);
+      return await this.prisma.visitorRegistration.update({
+        where: { id: row.id },
+        data: { signatureFile: fileName },
+        include: registrationInclude,
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('The signature could not be saved.');
+    }
+  }
+
+  async photo(id: string, actor: AuthUser) {
+    const row = await this.prisma.visitorRegistration.findUnique({ where: { id } });
+    if (!row?.photoFile || !this.locations.canSee(actor, row.locationId)) {
+      throw new NotFoundException('Photograph was not found.');
+    }
     const ext = row.photoFile.endsWith('.png') ? 'png' : 'jpg';
     return {
       stream: createReadStream(photoPath(row.photoFile)),
@@ -599,17 +1073,36 @@ async function nextNumber(tx: Prisma.TransactionClient) {
     create: { key, value: String(next) },
     update: { value: String(next) },
   });
-  return `VM-${next}`;
+  return `VIS-${String(next).padStart(6, '0')}`;
 }
 
-function toRegistration(row: RegistrationRow) {
+function toRegistration(row: RegistrationRow, revealProof = false) {
+  const masked = maskIdProof(row.idProofNumber);
+  const proof: {
+    idProofType: IdProofType;
+    idProofMasked: string;
+    idProofNumber?: string;
+    idProofName?: string;
+  } = {
+    idProofType: row.idProofType,
+    idProofMasked: masked,
+  };
+  if (revealProof) {
+    proof.idProofNumber = decryptIdProof(row.idProofNumber);
+    proof.idProofName = decryptIdProof(row.idProofName);
+  }
   return {
     id: row.id,
     registrationNo: row.registrationNo,
     name: row.visitor.name,
     mobile: row.visitor.mobile,
     email: row.visitor.email,
+    personalEmail: row.visitor.personalEmail,
     company: row.visitor.company,
+    locationId: row.locationId,
+    locationName: row.location.name,
+    groupId: row.groupId,
+    isGroupLead: row.isGroupLead,
     purposeId: row.purposeId,
     purposeName: row.purpose.name,
     isOther: row.purpose.isOther,
@@ -621,10 +1114,33 @@ function toRegistration(row: RegistrationRow) {
     visitDate: row.visitDate.toISOString().slice(0, 10),
     arrivalTime: row.arrivalTime,
     remarks: row.remarks,
-    idProofType: row.idProofType,
-    idProofMasked: maskId(row.idProofNumber),
+    ...proof,
     hasPhoto: Boolean(row.photoFile),
+    status: row.status,
+    printed: row.tokenIssuedAt != null,
+    ...(() => {
+      const geo = photoGeoFromRow(row);
+      return geo
+        ? { photoLatitude: geo.latitude, photoLongitude: geo.longitude }
+        : { photoLatitude: null as number | null, photoLongitude: null as number | null };
+    })(),
   };
+}
+
+/** Prisma client may lag until `prisma generate` after adding photo lat/long columns. */
+function photoUpdate(fileName: string, geo: PhotoGeo): Prisma.VisitorRegistrationUpdateInput {
+  return {
+    photoFile: fileName,
+    photoLatitude: geo.latitude,
+    photoLongitude: geo.longitude,
+  } as Prisma.VisitorRegistrationUpdateInput;
+}
+
+function photoGeoFromRow(row: object): PhotoGeo | null {
+  const data = row as { photoLatitude?: number | null; photoLongitude?: number | null };
+  if (typeof data.photoLatitude !== 'number' || typeof data.photoLongitude !== 'number') return null;
+  if (!Number.isFinite(data.photoLatitude) || !Number.isFinite(data.photoLongitude)) return null;
+  return { latitude: data.photoLatitude, longitude: data.photoLongitude };
 }
 
 function toVisit(row: RegistrationRow, hours: number, approvalOn = false) {
@@ -635,6 +1151,8 @@ function toVisit(row: RegistrationRow, hours: number, approvalOn = false) {
     name: row.visitor.name,
     mobile: row.visitor.mobile,
     company: row.visitor.company,
+    locationName: row.location.name,
+    groupId: row.groupId,
     hostName: personName(row.host.firstName, row.host.lastName),
     purpose: row.purpose.isOther ? row.customPurpose : row.purpose.name,
     visitDate: row.visitDate.toISOString().slice(0, 10),
@@ -653,11 +1171,6 @@ function personName(first: string, last: string) {
   return [first, last].filter(Boolean).join(' ');
 }
 
-function maskMobile(mobile: string) {
-  if (mobile.length < 6) return '••••';
-  return `${mobile.slice(0, 2)}${'•'.repeat(mobile.length - 6)}${mobile.slice(-4)}`;
-}
-
 async function photoDataUrl(fileName: string | null | undefined) {
   if (!fileName) return '';
   try {
@@ -667,19 +1180,6 @@ async function photoDataUrl(fileName: string | null | undefined) {
   } catch {
     return '';
   }
-}
-
-function maskId(value: string) {
-  const clean = value.replace(/\s/g, '');
-  if (!clean) return '';
-  if (clean.length <= 4) return '••••';
-  return `${'•'.repeat(Math.min(clean.length - 4, 8))}${clean.slice(-4)}`;
-}
-
-function normalizeMobile(value: string) {
-  const digits = value.replace(/\D/g, '');
-  const mobile = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
-  return /^[6-9]\d{9}$/.test(mobile) ? mobile : '';
 }
 
 function parseVisitDate(value: string) {
@@ -696,6 +1196,16 @@ function parseVisitDate(value: string) {
   return date;
 }
 
+function readSignature(value: string | undefined, label: string) {
+  const raw = (value ?? '').trim();
+  if (!raw) return null;
+  try {
+    return decodeSignature(raw);
+  } catch {
+    throw new BadRequestException(`${label}: the signature could not be read. Sign in the box again.`);
+  }
+}
+
 function decodePhotoOrThrow(value: string) {
   try {
     return decodePhoto(value);
@@ -704,7 +1214,76 @@ function decodePhotoOrThrow(value: string) {
   }
 }
 
-function registrationUrl(rawOrigin: string) {
+function readPhotoGeo(
+  latitude: number | undefined,
+  longitude: number | undefined,
+  label = 'Photograph',
+): PhotoGeo {
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    throw new BadRequestException(
+      `${label}: allow location so latitude and longitude can be stored with the photograph.`,
+    );
+  }
+  return { latitude, longitude };
+}
+
+/**
+ * Phone registration QR target.
+ * Prefer PUBLIC_WEB_ORIGIN / WEB_ORIGIN when they are a reachable (non-loopback) host so
+ * hosting works without desk-on-localhost / ngrok hassle. Otherwise use the desk browser
+ * origin, rewriting localhost → LAN IP for same-Wi‑Fi phones.
+ */
+function registrationUrl(locationCode: string, deskOrigin: string) {
+  const preferred =
+    pickPublicOrigin(process.env.PUBLIC_WEB_ORIGIN) ||
+    pickPublicOrigin(process.env.WEB_ORIGIN) ||
+    pickDeskOrigin(deskOrigin);
+  if (!preferred) return '';
+  return `${preferred}/register?location=${encodeURIComponent(locationCode.toLowerCase())}`;
+}
+
+function apiBaseFromRegistrationUrl(registrationUrlValue: string) {
+  try {
+    const parsed = new URL(registrationUrlValue);
+    return `${parsed.origin}/backend`;
+  } catch {
+    return '';
+  }
+}
+
+function pickPublicOrigin(raw: string | undefined) {
+  const value = (raw ?? '').trim().split(',')[0]?.trim() ?? '';
+  if (!value) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return '';
+  }
+  if (parsed.username || parsed.password) return '';
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+  if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return '';
+  return parsed.origin;
+}
+
+function safeHost(raw: string) {
+  try {
+    return new URL(raw).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function pickDeskOrigin(rawOrigin: string) {
   let parsed: URL;
   try {
     parsed = new URL(rawOrigin);
@@ -713,24 +1292,13 @@ function registrationUrl(rawOrigin: string) {
   }
   if (parsed.username || parsed.password) return '';
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-  const named = webOriginHost();
-  const allowed = isPrivateHost(parsed.hostname) || (named !== '' && parsed.hostname === named);
-  if (!allowed) return '';
   let host = parsed.hostname;
   if (host === 'localhost' || host === '127.0.0.1') {
     host = lanHost();
     if (!host) return '';
   }
   const port = parsed.port ? `:${parsed.port}` : '';
-  return `${parsed.protocol}//${host}${port}/register`;
-}
-
-function webOriginHost() {
-  try {
-    return new URL(process.env.WEB_ORIGIN ?? 'http://localhost:3000').hostname;
-  } catch {
-    return '';
-  }
+  return `${parsed.protocol}//${host}${port}`;
 }
 
 function isPrivateHost(host: string) {

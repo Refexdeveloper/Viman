@@ -3,13 +3,19 @@ import { Prisma, UserStatus } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth-user';
+import { SITE_ROLE_CODES, locationForRoleNames } from '../common/site-roles';
+import { LocationsService } from '../locations/locations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 
-const ROLE_ORDER = ['Super Administrator', 'Administrator', 'HR', 'Reception', 'Security', 'Employee'];
+const ROLE_ORDER = ['Super Administrator', 'Administrator', 'HR', 'Reception', 'Visitor', 'Towers', 'Bazullah', 'Employee'];
+
+/** Desk staff work at one site, so these roles must be given a location. */
+const ROLES_NEEDING_LOCATION = ['Reception', 'Visitor'];
 
 const userInclude = {
   roles: { include: { role: true } },
+  location: true,
 } satisfies Prisma.UserInclude;
 
 type UserWithRoles = Prisma.UserGetPayload<{ include: typeof userInclude }>;
@@ -24,6 +30,7 @@ function toUser(user: UserWithRoles) {
     email: user.email,
     status: user.status,
     role: role ? { id: role.id, name: role.name } : null,
+    location: user.location ? { id: user.location.id, name: user.location.name } : null,
   };
 }
 
@@ -32,17 +39,27 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly locations: LocationsService,
   ) {}
 
   async list() {
-    const [users, roles] = await Promise.all([
+    const [users, roles, locations] = await Promise.all([
       this.prisma.user.findMany({ include: userInclude, orderBy: { name: 'asc' } }),
       this.prisma.role.findMany(),
+      this.locations.active(),
     ]);
-    roles.sort((a, b) => ROLE_ORDER.indexOf(a.name) - ROLE_ORDER.indexOf(b.name));
+    roles.sort((a, b) => {
+      const ai = ROLE_ORDER.indexOf(a.name);
+      const bi = ROLE_ORDER.indexOf(b.name);
+      if (ai === -1 && bi === -1) return a.name.localeCompare(b.name);
+      if (ai === -1) return 1;
+      if (bi === -1) return -1;
+      return ai - bi;
+    });
     return {
       users: users.map(toUser),
-      roles: roles.map((role) => ({ id: role.id, name: role.name })),
+      roles: roles.map((role) => ({ id: role.id, name: role.name, needsLocation: ROLES_NEEDING_LOCATION.includes(role.name) })),
+      locations: locations.map((location) => ({ id: location.id, code: location.code, name: location.name })),
     };
   }
 
@@ -52,6 +69,15 @@ export class UsersService {
     const email = input.email.trim().toLowerCase();
     const role = await this.prisma.role.findUnique({ where: { id: input.roleId } });
     if (!role) throw new BadRequestException('Choose a role.');
+    const roleSite = SITE_ROLE_CODES[role.name] ? await locationForRoleNames(this.prisma, [role.name]) : null;
+    if (SITE_ROLE_CODES[role.name] && !roleSite) throw new BadRequestException('That location is not open.');
+    let locationId = roleSite?.id ?? input.locationId ?? null;
+    if (!roleSite && input.locationId) {
+      const location = await this.prisma.location.findUnique({ where: { id: input.locationId } });
+      if (!location || !location.active) throw new BadRequestException('Choose a location.');
+    } else if (!roleSite && !locationId && ROLES_NEEDING_LOCATION.includes(role.name)) {
+      throw new BadRequestException(`Choose a location for the ${role.name} role.`);
+    }
     const passwordHash = await bcrypt.hash(input.password, 12);
     try {
       const user = await this.prisma.$transaction(async (tx) => {
@@ -60,6 +86,7 @@ export class UsersService {
             name,
             email,
             passwordHash,
+            locationId,
             roles: { create: { roleId: role.id } },
           },
           include: userInclude,
@@ -70,7 +97,7 @@ export class UsersService {
             action: 'user_create',
             entityType: 'user',
             entityId: created.id,
-            metadata: { email, role: role.name },
+            metadata: { email, role: role.name, locationId },
             ipAddress: ip,
           },
           tx,

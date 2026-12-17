@@ -16,8 +16,8 @@ export class ReportsController {
 
   @Get('hosts')
   @Permissions('reports.view')
-  hosts(@Query() query: ReportHostDto) {
-    return this.reports.hosts(query.q ?? '');
+  hosts(@Query() query: ReportHostDto, @CurrentUser() actor: AuthUser) {
+    return this.reports.hosts(query.q ?? '', actor, query.locationId);
   }
 
   @Get()

@@ -73,6 +73,11 @@ export class UpdateIntegrationsDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(254, { message: 'Enter a valid Front Desk address.' })
+  smtpFrontDesk?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(200, { message: 'Enter an email username.' })
   smtpUser?: string;
 

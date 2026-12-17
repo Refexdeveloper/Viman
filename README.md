@@ -1,28 +1,32 @@
 # Viman
 
-Staff desk for Refex visitor management. Phase 1 is sign-in, the dashboard shell, users, roles, and integration settings. Visitor registration is not built yet. The settings screen does not call Adrenalin or send SMS.
+Staff desk and visitor registration for Refex. Sign-in uses the account role: admin sees every location, reception uses the desk, and a visitor account stays on registration for its site.
 
-The browser talks only to the web app. The web app proxies `/backend` to the API, so the session cookie stays on the web origin. The API checks permissions on every route.
+The website talks to the API through `/backend`. The Flutter APK calls the API origin directly and does not use `/backend`. The API checks permissions on every route.
 
 ## First time
 
 ```powershell
 npm install
-docker compose up -d
 npm run db:migrate
 npm run db:seed
 ```
 
 Copy `.env.example` to `.env` and fill it in before migrating. `.env` is not committed. On this machine `.env` is already filled.
 
-`DATABASE_URL` for the Compose database is `postgresql://viman:viman@localhost:5432/viman`.
+The app uses the local MySQL server. `DATABASE_URL` looks like `mysql://root:password@localhost:3306/viman`. If the password contains `@`, encode it as `%40`. Create the database if it does not exist:
+
+```sql
+CREATE DATABASE viman CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+`docker-compose.yml` still starts Postgres only. The app does not use that database.
 
 ## Run
 
-From `d:\Viman`, in three terminals:
+From the repo root, in two terminals:
 
 ```powershell
-docker compose up -d
 npm run dev:api
 npm run dev:web
 ```
@@ -32,6 +36,21 @@ API: http://localhost:4000
 
 Sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env`.
 
-## Phase 1 limits
+## Production
 
-Dashboard counts are real queries against Postgres and are zero until visitor tables exist. Adrenalin and Dial4SMS are documented in `docs/integrations.md` and are not called.
+One Linux server runs a single API process and the Next.js site. OCR temp files and OTP codes live in that process, so do not start a second API.
+
+1. Install Node.js, MySQL, and a TLS reverse proxy. Create the database. Copy `.env.example` to `.env` on the server and fill the production keys there. Do not commit `.env`.
+2. From the repo root: `npm install`, `npm run db:migrate`, `npm run db:seed`.
+3. `npm run build -w @viman/api` and `npm run build -w @viman/web`.
+4. Start the API once with `npm run start -w @viman/api` (port `API_PORT`, default 4000, on this machine). Start the site with `npm run start -w @viman/web`.
+5. Terminate TLS on the proxy. The site keeps proxying `/backend` to `http://127.0.0.1:4000`. Allow a 12 MB request body and proxy read timeouts above 70 seconds so ID OCR can finish. Set `WEB_ORIGIN` and `PUBLIC_WEB_ORIGIN` to the public website origin. Set `UNFYD_PUBLIC_BASE_URL` to the public https API origin with no path, and make sure Unfyd can GET that origin.
+6. After a phone can open the API, build the release APK. It is debug-signed for sideload:
+
+```
+cd apps/flutter && flutter pub get && flutter build apk --release --dart-define=API_BASE=https://api.example.com
+```
+
+The file is `apps/flutter/build/app/outputs/flutter-apk/app-release.apk`. Copy it later to `apps/web/public/viman.apk`, which the site serves at `/viman.apk`. If that file is absent, the site returns a short plain message that the APK has not been published. Do not commit the APK.
+
+SMS, SMTP, and Adrenalin are read from the repo-root `.env` through `integrationEnvPath()`. The keys to fill on the server, and never commit, are `UNFYD_OCR_BASE_URL`, `UNFYD_OCR_BOT_ID`, `UNFYD_PUBLIC_BASE_URL`, `WEB_ORIGIN`, `PUBLIC_WEB_ORIGIN`, `ID_PROOF_ENCRYPTION_KEY`, `FACE_EMBEDDING_KEY`, `FACE_RETENTION_DAYS`, `SMS_BASE_URL`, `SMS_API_KEY`, `SMS_CLIENT_ID`, `SMS_SENDER_ID`, `SMS_TEMPLATE_ID`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_FRONT_DESK`, `ADRENALIN_BASE_URL`, `ADRENALIN_USERNAME`, `ADRENALIN_PASSWORD`, and `ADRENALIN_COMPANY_ID`.

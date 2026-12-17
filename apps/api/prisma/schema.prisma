@@ -3,27 +3,46 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mysql"
   url      = env("DATABASE_URL")
 }
 
+model Location {
+  id            String                @id @default(uuid())
+  code          String                @unique
+  name          String
+  matchKeywords Json                  @default("[]") @map("match_keywords")
+  sortOrder     Int                   @default(0) @map("sort_order")
+  active        Boolean               @default(true)
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+  users         User[]
+  employees     Employee[]
+  registrations VisitorRegistration[]
+
+  @@map("locations")
+}
+
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  email        String     @unique
+  id           String     @id @default(uuid())
+  email        String     @unique @db.VarChar(255)
   name         String
   passwordHash String     @map("password_hash")
   status       UserStatus @default(ACTIVE)
+  locationId   String?    @map("location_id")
   createdAt    DateTime   @default(now()) @map("created_at")
   updatedAt    DateTime   @updatedAt @map("updated_at")
   roles        UserRole[]
   auditLogs    AuditLog[]
+  location     Location?  @relation(fields: [locationId], references: [id])
 
   @@index([status])
+  @@index([locationId])
   @@map("users")
 }
 
 model Role {
-  id          String           @id @default(uuid()) @db.Uuid
+  id          String           @id @default(uuid())
   name        String           @unique
   createdAt   DateTime         @default(now()) @map("created_at")
   updatedAt   DateTime         @updatedAt @map("updated_at")
@@ -34,7 +53,7 @@ model Role {
 }
 
 model Permission {
-  id        String           @id @default(uuid()) @db.Uuid
+  id        String           @id @default(uuid())
   key       String           @unique
   label     String
   createdAt DateTime         @default(now()) @map("created_at")
@@ -45,8 +64,8 @@ model Permission {
 }
 
 model RolePermission {
-  roleId       String     @map("role_id") @db.Uuid
-  permissionId String     @map("permission_id") @db.Uuid
+  roleId       String     @map("role_id")
+  permissionId String     @map("permission_id")
   createdAt    DateTime   @default(now()) @map("created_at")
   updatedAt    DateTime   @updatedAt @map("updated_at")
   role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
@@ -58,8 +77,8 @@ model RolePermission {
 }
 
 model UserRole {
-  userId    String   @map("user_id") @db.Uuid
-  roleId    String   @map("role_id") @db.Uuid
+  userId    String   @map("user_id")
+  roleId    String   @map("role_id")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -71,8 +90,8 @@ model UserRole {
 }
 
 model AuditLog {
-  id          String   @id @default(uuid()) @db.Uuid
-  actorUserId String?  @map("actor_user_id") @db.Uuid
+  id          String   @id @default(uuid())
+  actorUserId String?  @map("actor_user_id")
   action      String
   entityType  String   @map("entity_type")
   entityId    String?  @map("entity_id")
@@ -89,33 +108,36 @@ model AuditLog {
 }
 
 model Employee {
-  id                          String   @id @default(uuid()) @db.Uuid
-  employeeCode                String   @unique @map("employee_code")
-  firstName                   String   @default("") @map("first_name")
-  lastName                    String   @default("") @map("last_name")
-  departmentCode              String   @default("") @map("department_code")
-  departmentName              String   @default("") @map("department_name")
-  designation                 String   @default("")
-  email                       String   @default("")
+  id                          String    @id @default(uuid())
+  employeeCode                String    @unique @map("employee_code")
+  firstName                   String    @default("") @map("first_name")
+  lastName                    String    @default("") @map("last_name")
+  departmentCode              String    @default("") @map("department_code")
+  departmentName              String    @default("") @map("department_name")
+  designation                 String    @default("")
+  email                       String    @default("") @db.VarChar(255)
   mobile                      String?
-  location                    String   @default("")
-  companyName                 String   @default("") @map("company_name")
-  employmentStatus            String   @default("") @map("employment_status")
-  employmentStatusDescription String   @default("") @map("employment_status_description")
-  employeeStatusDescription   String   @default("") @map("employee_status_description")
-  dateOfExit                  String?  @map("date_of_exit")
-  syncedAt                    DateTime @map("synced_at")
-  createdAt                   DateTime @default(now()) @map("created_at")
-  updatedAt                   DateTime @updatedAt @map("updated_at")
+  location                    String    @default("")
+  companyName                 String    @default("") @map("company_name")
+  employmentStatus            String    @default("") @map("employment_status")
+  employmentStatusDescription String    @default("") @map("employment_status_description")
+  employeeStatusDescription   String    @default("") @map("employee_status_description")
+  dateOfExit                  String?   @map("date_of_exit")
+  locationId                  String?   @map("location_id")
+  syncedAt                    DateTime  @map("synced_at")
+  createdAt                   DateTime  @default(now()) @map("created_at")
+  updatedAt                   DateTime  @updatedAt @map("updated_at")
   hostedVisits                VisitorRegistration[]
+  site                        Location? @relation(fields: [locationId], references: [id])
 
   @@index([departmentName])
   @@index([employmentStatus])
+  @@index([locationId])
   @@map("employees")
 }
 
 model VisitPurpose {
-  id            String                 @id @default(uuid()) @db.Uuid
+  id            String                 @id @default(uuid())
   name          String                 @unique
   isOther       Boolean                @default(false) @map("is_other")
   active        Boolean                @default(true)
@@ -128,51 +150,89 @@ model VisitPurpose {
 }
 
 model Visitor {
-  id            String                 @id @default(uuid()) @db.Uuid
-  name          String
-  mobile        String                 @unique
-  email         String                 @default("")
-  company       String                 @default("")
-  createdAt     DateTime               @default(now()) @map("created_at")
-  updatedAt     DateTime               @updatedAt @map("updated_at")
-  registrations VisitorRegistration[]
+  id             String                 @id @default(uuid())
+  name           String
+  mobile         String                 @unique
+  /** Work / office email (existing column). */
+  email          String                 @default("") @db.VarChar(255)
+  personalEmail  String                 @default("") @map("personal_email") @db.VarChar(255)
+  company        String                 @default("")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
+  registrations  VisitorRegistration[]
 
   @@map("visitors")
 }
 
 model VisitorRegistration {
-  id             String               @id @default(uuid()) @db.Uuid
+  id             String               @id @default(uuid())
   registrationNo String               @unique @map("registration_no")
-  visitorId      String               @map("visitor_id") @db.Uuid
-  purposeId      String               @map("purpose_id") @db.Uuid
+  visitorId      String               @map("visitor_id")
+  purposeId      String               @map("purpose_id")
   customPurpose  String               @default("") @map("custom_purpose")
-  hostEmployeeId String               @map("host_employee_id") @db.Uuid
+  hostEmployeeId String               @map("host_employee_id")
   department     String               @default("")
   visitorCount   Int                  @map("visitor_count")
   visitDate      DateTime             @map("visit_date") @db.Date
   arrivalTime    String               @map("arrival_time")
-  remarks        String               @default("")
+  remarks        String               @default("") @db.VarChar(2000)
   idProofType    IdProofType          @map("id_proof_type")
-  idProofNumber  String               @map("id_proof_number")
+  idProofNumber  String               @map("id_proof_number") @db.Text
+  /** Legal / OCR name from the ID proof; stored encrypted when ID_PROOF_ENCRYPTION_KEY is set. */
+  idProofName    String               @default("") @map("id_proof_name") @db.VarChar(2000)
   status         RegistrationStatus   @default(OPEN)
   photoFile      String?              @map("photo_file")
+  /** WGS84 coordinates captured with the visitor photograph (null if photo reused / legacy). */
+  photoLatitude  Float?               @map("photo_latitude")
+  photoLongitude Float?               @map("photo_longitude")
+  /** PNG of the signature drawn on the registration form. */
+  signatureFile  String?              @map("signature_file")
   tokenHash      String?              @unique @map("token_hash")
   tokenIssuedAt  DateTime?            @map("token_issued_at")
   checkedInAt    DateTime?            @map("checked_in_at")
   checkedOutAt   DateTime?            @map("checked_out_at")
   approvalState  ApprovalState        @default(NOT_REQUIRED) @map("approval_state")
   decidedAt      DateTime?            @map("decided_at")
+  locationId     String               @map("location_id")
+  groupId        String?              @map("group_id")
+  isGroupLead    Boolean              @default(false) @map("is_group_lead")
   createdAt      DateTime             @default(now()) @map("created_at")
   updatedAt      DateTime             @updatedAt @map("updated_at")
   visitor        Visitor              @relation(fields: [visitorId], references: [id])
   purpose        VisitPurpose         @relation(fields: [purposeId], references: [id])
   host           Employee             @relation(fields: [hostEmployeeId], references: [id])
+  location       Location             @relation(fields: [locationId], references: [id])
+  faceEmbedding  VisitorFaceEmbedding?
 
   @@index([visitDate])
+  @@index([locationId])
+  @@index([groupId])
   @@index([hostEmployeeId])
   @@index([status])
   @@index([approvalState])
   @@map("visitor_registrations")
+}
+
+/// Consent-gated appearance embedding for one registration. The vector is AES-GCM ciphertext, never an audit payload.
+model VisitorFaceEmbedding {
+  id             String              @id @default(uuid())
+  registrationId String              @unique @map("registration_id")
+  visitorId      String              @map("visitor_id")
+  locationId     String              @map("location_id")
+  cipher         String              @db.Text
+  model          String
+  dimensions     Int
+  /** returning_visitor_recognition. Not an Aadhaar id and not a watchlist. */
+  purpose        String
+  consentedAt    DateTime            @map("consented_at")
+  expiresAt      DateTime            @map("expires_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+  registration   VisitorRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+
+  @@index([locationId, expiresAt])
+  @@index([visitorId])
+  @@map("visitor_face_embeddings")
 }
 
 enum IdProofType {
@@ -204,9 +264,9 @@ enum ApprovalState {
 }
 
 model SystemSetting {
-  id        String   @id @default(uuid()) @db.Uuid
+  id        String   @id @default(uuid())
   key       String   @unique
-  value     String
+  value     String   @db.Text
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 

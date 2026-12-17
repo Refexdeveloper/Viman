@@ -1,11 +1,13 @@
 'use client';
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { LocationFilter, locationQuery, useScopedLocation } from '../../../components/location';
 import { useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
 
 type Visit = {
   id: string;
+  locationName: string;
   registrationNo: string;
   name: string;
   mobile: string;
@@ -30,8 +32,6 @@ const STATUS_LABEL: Record<Visit['status'], string> = {
 
 function statusTone(label: string) {
   if (label === 'On site') return 'status good';
-  if (label === 'Rejected') return 'status bad';
-  if (label === 'Waiting for approval') return 'status warn';
   if (label === 'Expected') return 'status info';
   return 'status';
 }
@@ -52,14 +52,17 @@ export default function OnSitePage() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const scanning = useRef(false);
+  const [picked, setPicked] = useState('');
+  const locationId = useScopedLocation(picked);
 
   useEffect(() => {
     if (!allowed) return;
-    api<{ visits: Visit[] }>('/visitor-registrations/on-site')
+    api<{ visits: Visit[] }>(`/visitor-registrations/on-site?${locationQuery(locationId)}`)
       .then((data) => setInside(data.visits))
       .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Something went wrong.'))
       .finally(() => setLoading(false));
-  }, [allowed]);
+    setResults([]);
+  }, [allowed, locationId]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -77,7 +80,7 @@ export default function OnSitePage() {
   }, [stream]);
 
   async function refreshInside() {
-    const data = await api<{ visits: Visit[] }>('/visitor-registrations/on-site');
+    const data = await api<{ visits: Visit[] }>(`/visitor-registrations/on-site?${locationQuery(locationId)}`);
     setInside(data.visits);
   }
 
@@ -109,7 +112,7 @@ export default function OnSitePage() {
     setBusy(true);
     try {
       const data = await api<{ visits: Visit[] }>(
-        `/visitor-registrations/search?q=${encodeURIComponent(query.trim())}`,
+        `/visitor-registrations/search?q=${encodeURIComponent(query.trim())}&${locationQuery(locationId)}`,
       );
       setResults(data.visits);
       if (!data.visits.length) setError('No visit matches.');
@@ -209,6 +212,9 @@ export default function OnSitePage() {
           <p className="lede">Check a visitor in or out, and see who is inside.</p>
         </div>
       </div>
+      <div className="panel panel-pad">
+        <LocationFilter value={picked} onChange={setPicked} />
+      </div>
       {error ? <p className="form-error">{error}</p> : null}
       <form className="panel panel-pad" onSubmit={lookup}>
         <label className="field">
@@ -258,6 +264,7 @@ export default function OnSitePage() {
               <tr>
                 <th>Visitor</th>
                 <th>Number</th>
+                <th>Location</th>
                 <th>Host</th>
                 <th>Date</th>
                 <th>Status</th>
@@ -272,6 +279,7 @@ export default function OnSitePage() {
                     <div className="muted">{visit.company}</div>
                   </td>
                   <td className="mono">{visit.registrationNo}</td>
+                  <td>{visit.locationName}</td>
                   <td>{visit.hostName}</td>
                   <td>
                     {visit.visitDate} {visit.arrivalTime}
@@ -298,6 +306,7 @@ export default function OnSitePage() {
               <tr>
                 <th>Visitor</th>
                 <th>Company</th>
+                <th>Location</th>
                 <th>Host</th>
                 <th>Purpose</th>
                 <th>In since</th>
@@ -309,6 +318,7 @@ export default function OnSitePage() {
                 <tr key={visit.id}>
                   <td>{visit.name}</td>
                   <td>{visit.company}</td>
+                  <td>{visit.locationName}</td>
                   <td>{visit.hostName}</td>
                   <td>{visit.purpose}</td>
                   <td className="mono">{formatSince(visit.checkedInAt)}</td>

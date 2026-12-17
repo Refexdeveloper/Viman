@@ -4,6 +4,9 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ApiError, api } from '../lib/api';
+import { Logo } from './brand';
+
+export type LocationOption = { id: string; code: string; name: string };
 
 export type StaffMe = {
   user: {
@@ -12,7 +15,11 @@ export type StaffMe = {
     email: string;
     role: string;
     permissions: string[];
+    /** The site this person works at. null means every location. */
+    location: LocationOption | null;
   };
+  /** The sites this person can work with. */
+  locations: LocationOption[];
   locationName: string;
 };
 
@@ -23,8 +30,6 @@ export function useStaff() {
   if (!value) throw new Error('Staff context missing');
   return value;
 }
-
-const DISABLED_AFTER_VISITORS = ['Approvals'];
 
 export function StaffFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -68,7 +73,6 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
   } else {
     items.push({ label: 'Visitors' });
   }
-  for (const label of DISABLED_AFTER_VISITORS) items.push({ label });
   if (me.user.permissions.includes('visitors.checkin')) items.push({ label: 'On site', href: '/on-site' });
   else items.push({ label: 'On site' });
   if (me.user.permissions.includes('employees.view')) items.push({ label: 'Employees', href: '/employees' });
@@ -86,7 +90,8 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
       // The cookie is cleared when the request succeeds. A failed request stays on the page.
       return;
     }
-    router.replace('/sign-in');
+    // Someone who belongs to a location goes back to that location's sign-in page.
+    router.replace(me.user.location ? `/${me.user.location.code.toLowerCase()}/sign-in` : '/sign-in');
   }
 
   const pageName = items.find((item) => item.href && pathname.startsWith(item.href))?.label ?? 'Viman';
@@ -97,10 +102,10 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
         <button className="drawer-backdrop" type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
       ) : null}
       <aside className={menuOpen ? 'rail open' : 'rail'}>
-        <p className="wordmark">
-          <span className="mark">V</span>
-          Viman
-        </p>
+        <div className="rail-brand">
+          <Logo />
+          <span className="rail-product">Viman visitor desk</span>
+        </div>
         <nav>
           {items.map((item) =>
             item.href ? (
@@ -130,6 +135,9 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
             <strong>{pageName}</strong>
           </div>
           <div className="topbar-user">
+            <span className="location-badge" title="Location">
+              {me.locationName}
+            </span>
             <span className="who">
               <strong>{me.user.name}</strong>
               <span className="muted">{me.user.role}</span>

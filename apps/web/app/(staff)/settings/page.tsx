@@ -27,6 +27,7 @@ type Integrations = {
     host: string;
     port: string;
     from: string;
+    frontDesk: string;
     userSet: boolean;
     passwordSet: boolean;
   };
@@ -41,6 +42,7 @@ type TextFields = {
   smtpHost: string;
   smtpPort: string;
   smtpFrom: string;
+  smtpFrontDesk: string;
 };
 
 const EMPTY_TEXT: TextFields = {
@@ -52,6 +54,7 @@ const EMPTY_TEXT: TextFields = {
   smtpHost: '',
   smtpPort: '',
   smtpFrom: '',
+  smtpFrontDesk: '',
 };
 
 function textFrom(data: Integrations): TextFields {
@@ -64,6 +67,7 @@ function textFrom(data: Integrations): TextFields {
     smtpHost: data.email.host,
     smtpPort: data.email.port,
     smtpFrom: data.email.from,
+    smtpFrontDesk: data.email.frontDesk,
   };
 }
 
@@ -89,11 +93,26 @@ function urlProblem(value: string) {
   }
 }
 
+type SecuritySettings = {
+  idProofViewDecrypted: boolean;
+  encryptionConfigured: boolean;
+  lastMigration: { ok: boolean; at: string; message: string } | null;
+};
+
+function isSuperAdminRole(role: string) {
+  return role
+    .split(',')
+    .map((part) => part.trim())
+    .includes('Super Administrator');
+}
+
 export default function SettingsPage() {
   const me = useStaff();
   const canView = me.user.permissions.includes('settings.view');
   const canUpdate = me.user.permissions.includes('settings.update');
+  const isSuperAdmin = isSuperAdminRole(me.user.role);
   const [data, setData] = useState<Integrations | null>(null);
+  const [security, setSecurity] = useState<SecuritySettings | null>(null);
   const [saved, setSaved] = useState<TextFields>(EMPTY_TEXT);
   const [text, setText] = useState<TextFields>(EMPTY_TEXT);
   const [adrenalinUsername, setAdrenalinUsername] = useState('');
@@ -109,12 +128,24 @@ export default function SettingsPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testNotice, setTestNotice] = useState('');
+  const [testError, setTestError] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityNotice, setSecurityNotice] = useState('');
+  const [securityError, setSecurityError] = useState('');
+  const [migrateConfirming, setMigrateConfirming] = useState(false);
+  const [migrateBusy, setMigrateBusy] = useState(false);
 
   useEffect(() => {
     if (!canView) return;
-    api<Integrations>('/settings/integrations')
-      .then((next) => {
+    Promise.all([
+      api<Integrations>('/settings/integrations'),
+      api<SecuritySettings>('/settings/security'),
+    ])
+      .then(([next, sec]) => {
         setData(next);
+        setSecurity(sec);
         const fields = textFrom(next);
         setSaved(fields);
         setText(fields);
@@ -123,6 +154,54 @@ export default function SettingsPage() {
         setError(err instanceof ApiError ? err.message : 'Something went wrong.');
       });
   }, [canView]);
+
+  async function toggleIdProofView(enabled: boolean) {
+    setSecurityBusy(true);
+    setSecurityNotice('');
+    setSecurityError('');
+    try {
+      const next = await api<SecuritySettings>('/settings/id-proof-view', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled }),
+      });
+      setSecurity(next);
+      setSecurityNotice(
+        enabled
+          ? 'Decrypted ID proof details are visible to staff with visitor access.'
+          : 'ID proof details stay masked for everyone.',
+      );
+    } catch (err) {
+      setSecurityError(err instanceof ApiError ? err.message : 'Something went wrong.');
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function runMigrations() {
+    setMigrateBusy(true);
+    setSecurityNotice('');
+    setSecurityError('');
+    try {
+      const result = await api<{ ok: boolean; at: string; message: string; security: SecuritySettings }>(
+        '/settings/migrations/deploy',
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setSecurity(result.security);
+      setSecurityNotice(result.message || 'Migrations finished.');
+      setMigrateConfirming(false);
+    } catch (err) {
+      setSecurityError(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setMigrateConfirming(false);
+      try {
+        const sec = await api<SecuritySettings>('/settings/security');
+        setSecurity(sec);
+      } catch {
+        /* keep prior */
+      }
+    } finally {
+      setMigrateBusy(false);
+    }
+  }
 
   function apply(next: Integrations) {
     const fields = textFrom(next);
@@ -163,10 +242,30 @@ export default function SettingsPage() {
     if (text.smtpFrom.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.smtpFrom.trim())) {
       next.smtpFrom = 'Enter a valid from address.';
     }
+    if (text.smtpFrontDesk.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.smtpFrontDesk.trim())) {
+      next.smtpFrontDesk = 'Enter a valid Front Desk address.';
+    }
     setFieldErrors(next);
     setFormError('');
     if (Object.keys(next).length || !dirty) return;
     setConfirming(true);
+  }
+
+  async function sendTest() {
+    setTesting(true);
+    setTestNotice('');
+    setTestError('');
+    try {
+      const result = await api<{ sentTo: string }>('/settings/integrations/test-email', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setTestNotice('Test email sent to ' + result.sentTo + '. Check that inbox.');
+    } catch (err) {
+      setTestError(err instanceof ApiError ? err.message : 'Something went wrong.');
+    } finally {
+      setTesting(false);
+    }
   }
 
   async function save() {
@@ -208,6 +307,56 @@ export default function SettingsPage() {
       </div>
       {error ? <p className="form-error">{error}</p> : null}
       {!data && !error ? <p>Loading…</p> : null}
+      {isSuperAdmin && security ? (
+        <div className="settings-stack" style={{ marginBottom: '1.5rem' }}>
+          <section className="panel panel-pad">
+            <h2>ID proof privacy</h2>
+            <p className="hint">
+              Proof numbers and OCR names are encrypted at rest when ID_PROOF_ENCRYPTION_KEY is set.
+              {security.encryptionConfigured ? ' Encryption key is configured.' : ' Encryption key is not set yet.'}
+            </p>
+            <label className="field" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <input
+                type="checkbox"
+                checked={security.idProofViewDecrypted}
+                disabled={securityBusy}
+                onChange={(event) => toggleIdProofView(event.target.checked)}
+              />
+              <span>Show decrypted ID proof details</span>
+            </label>
+            <p className="hint">
+              Off (safer): everyone sees masked proof fields. On: staff with visitor access can see full decrypted
+              number and proof name from the API.
+            </p>
+            <h2 style={{ marginTop: '1.5rem' }}>Database</h2>
+            <p className="hint">
+              Applies pending Prisma migrations against the server DATABASE_URL. Does not show credentials. Prefer
+              running this during a quiet window.
+            </p>
+            {security.lastMigration ? (
+              <p className="hint">
+                Last run: {new Date(security.lastMigration.at).toLocaleString()} —{' '}
+                {security.lastMigration.ok ? 'success' : 'failed'}
+                {security.lastMigration.message ? ` (${security.lastMigration.message})` : ''}
+              </p>
+            ) : (
+              <p className="hint">No migration run recorded yet from this screen.</p>
+            )}
+            <div className="actions">
+              <button
+                className="btn btn-secondary"
+                type="button"
+                disabled={migrateBusy || securityBusy}
+                onClick={() => setMigrateConfirming(true)}
+              >
+                {migrateBusy ? 'Running…' : 'Run pending database migrations'}
+              </button>
+            </div>
+            {securityNotice ? <p className="hint">{securityNotice}</p> : null}
+            {securityError ? <p className="form-error">{securityError}</p> : null}
+          </section>
+        </div>
+      ) : null}
       {data ? (
         <form className="settings-stack" onSubmit={onSubmit} noValidate>
           {formError ? <p className="form-error">{formError}</p> : null}
@@ -380,6 +529,16 @@ export default function SettingsPage() {
               {fieldErrors.smtpFrom ? <span className="field-error">{fieldErrors.smtpFrom}</span> : null}
             </label>
             <label className="field">
+              <span>Front Desk address</span>
+              <input
+                value={text.smtpFrontDesk}
+                disabled={!canUpdate || saving}
+                placeholder="Receives a copy of every new registration"
+                onChange={(event) => setText({ ...text, smtpFrontDesk: event.target.value })}
+              />
+              {fieldErrors.smtpFrontDesk ? <span className="field-error">{fieldErrors.smtpFrontDesk}</span> : null}
+            </label>
+            <label className="field">
               <span>
                 Username <SecretFlag set={data.email.userSet} />
               </span>
@@ -409,10 +568,20 @@ export default function SettingsPage() {
                 />
               ) : null}
             </label>
+            {canUpdate ? (
+              <div className="actions">
+                <button className="btn btn-secondary" type="button" disabled={testing || dirty} onClick={sendTest}>
+                  {testing ? 'Sending…' : 'Send test email'}
+                </button>
+              </div>
+            ) : null}
+            {dirty ? <p className="hint">Save your changes before sending a test email.</p> : null}
+            {testNotice ? <p className="hint">{testNotice}</p> : null}
+            {testError ? <p className="form-error">{testError}</p> : null}
           </section>
           <p className="hint">
-            Passwords and API keys are write-only. Leave them blank to keep the current value. Restart the API after
-            saving so SMS and email use the new settings.
+            Passwords and API keys are write-only. Leave them blank to keep the current value. Email settings apply as soon as they
+            are saved. Restart the API after saving so SMS uses the new settings.
           </p>
           {canUpdate ? (
             <div className="actions">
@@ -452,6 +621,18 @@ export default function SettingsPage() {
           onConfirm={save}
           onClose={() => {
             if (!saving) setConfirming(false);
+          }}
+        />
+      ) : null}
+      {migrateConfirming ? (
+        <Dialog
+          title="Apply database migrations"
+          body="Run pending Prisma migrations on this server’s database? This cannot be undone from the UI. Database credentials are never shown here."
+          confirmLabel="Run migrations"
+          busy={migrateBusy}
+          onConfirm={runMigrations}
+          onClose={() => {
+            if (!migrateBusy) setMigrateConfirming(false);
           }}
         />
       ) : null}

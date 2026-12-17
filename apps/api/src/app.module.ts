@@ -5,6 +5,9 @@ import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { EmployeesModule } from './employees/employees.module';
+import { LocationsModule } from './locations/locations.module';
+import { MailModule } from './mail/mail.module';
+import { OtpModule } from './otp/otp.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PurposesModule } from './purposes/purposes.module';
 import { ReportsModule } from './reports/reports.module';
@@ -24,6 +27,9 @@ import { VisitorsModule } from './visitors/visitors.module';
       ],
     }),
     PrismaModule,
+    LocationsModule,
+    MailModule,
+    OtpModule,
     AuditModule,
     AuthModule,
     UsersModule,

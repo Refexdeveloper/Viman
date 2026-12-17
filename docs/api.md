@@ -15,8 +15,10 @@ Errors are JSON: `{ "message": "..." }`.
 Public.
 
 ```json
-{ "email": "admin@viman.local", "password": "..." }
+{ "email": "admin@viman.local", "password": "...", "locationCode": "TOWERS" }
 ```
+
+`locationCode` is optional. The /towers/sign-in and /bazullah/sign-in pages send it. If the account belongs to a different location, the reply is `403` `{ "message": "This account does not belong to this location." }`. This is checked after the password, so it does not reveal which emails exist. An account with no location (Super Admin) may sign in at either. `400` `Choose a location.` for an unknown code.
 
 `200` `{ "ok": true }` and `Set-Cookie`.
 
@@ -142,6 +144,24 @@ Permission: `roles.update`.
 
 `403` `{ "message": "You do not have access." }` when the signed-in user lacks the permission. This is enforced for every route above except login.
 
+## GET /settings/security
+
+Permission: `settings.view`.
+
+Returns `{ idProofViewDecrypted, encryptionConfigured, lastMigration }`. `lastMigration` is `{ ok, at, message }` from the last Super Admin migrate run, or `null`.
+
+## PUT /settings/id-proof-view
+
+Permission: `settings.update`. **Super Administrator only** (API enforces role). Header `X-Viman-Request: 1`.
+
+Body `{ "enabled": true | false }`. Persists system setting `id_proof_view_decrypted`. When `false` (default), visitor APIs never return decrypted ID proof number/name — only `idProofMasked`. When `true`, responses may include decrypted `idProofNumber` and `idProofName`. Audits as `id_proof_view_toggle`.
+
+## POST /settings/migrations/deploy
+
+Permission: `settings.update`. **Super Administrator only**. Header `X-Viman-Request: 1`.
+
+Runs `npx prisma migrate deploy` from `apps/api` with the API process environment (`DATABASE_URL`). Does not return credentials. Stores outcome in `db_migrate_last` and audits as `db_migrate_deploy`. On Windows the Nest process spawns via shell; the API must be able to reach `npx`/`prisma` on PATH. Prefer a quiet window; long migrations can block the request until the child exits.
+
 ## GET /settings/integrations
 
 Permission: `settings.view`.
@@ -156,7 +176,7 @@ Permission: `settings.update`.
 
 Header `X-Viman-Request: 1` is required.
 
-Text fields are optional: `adrenalinBaseUrl`, `adrenalinCompanyId`, `smsBaseUrl`, `smsSenderId`, `smsTemplateId`, `smtpHost`, `smtpPort`, `smtpFrom`.
+Text fields are optional: `adrenalinBaseUrl`, `adrenalinCompanyId`, `smsBaseUrl`, `smsSenderId`, `smsTemplateId`, `smtpHost`, `smtpPort`, `smtpFrom`, `smtpFrontDesk`.
 
 Secret fields are optional and write-only: `adrenalinUsername`, `adrenalinPassword`, `smsUsername`, `smsPassword`, `smsApiKey`, `smsClientId`, `smtpUser`, `smtpPassword`. A blank secret is left unchanged. A provided secret is written to the root `.env` and is not included in the response.
 
@@ -164,7 +184,19 @@ Secret fields are optional and write-only: `adrenalinUsername`, `adrenalinPasswo
 
 The audit row `integrations_update` stores the env key names that changed, not the values.
 
-Restart the API after a save before SMS or email uses the new values. Employee sync reads the root `.env` on each sync.
+Email and employee sync read the root `.env` on each use, so they apply straight away. Restart the API after a save before SMS uses the new values.
+
+## POST /settings/integrations/test-email
+
+Permission: `settings.update`. Header `X-Viman-Request: 1` is required.
+
+Body `{ "to": "name@example.com" }`. `to` is optional and defaults to the Front Desk address. Sends one test message through the saved SMTP settings.
+
+`200` `{ "sentTo": "..." }`. `503` with a short reason when email is not configured, the server rejects the username or password, or it cannot be reached. The password is never returned or logged.
+
+## Registration emails
+
+When a visit is registered (desk, phone, or mobile), the host and the Front Desk address (`SMTP_FRONT_DESK`, else `SMTP_FROM`) get one email. A group sends one email listing everyone. It has no photographs. It is sent after the registration is saved and a failure never affects the registration. A visit that continues an existing registration sends nothing.
 
 ## GET /employees
 
@@ -236,7 +268,7 @@ Permission: `purposes.update`. Body may include `name` and `active`. The Other p
 
 ## GET /visitor-registrations/phone-invite?origin=
 
-Permission: `visitors.create`. Returns a QR for the phone registration page. The code contains only that page address. `origin` must be this desk's address. A localhost address is rewritten to the computer's network address so a phone on the same Wi-Fi can open it.
+Permission: `visitors.create`. Returns a QR for the phone registration page (`/register?location=…`). URL preference: `PUBLIC_WEB_ORIGIN`, else non-localhost `WEB_ORIGIN`, else the desk `origin` (localhost → LAN IP). Response: `{ url, locationName, locationCode, apiBase, qrDataUrl }` where `apiBase` is `{webOrigin}/backend` for the mobile app.
 
 ## GET /public/purposes
 
@@ -247,6 +279,9 @@ No sign-in. Active purposes for the phone form.
 No sign-in. Same host search as the desk, limited per address.
 
 ## POST /public/registrations
+
+When mobile verification is on, the body must carry `mobileProof` for the lead visitor's mobile, or the reply is `400` `Verify your mobile number with the code we send.` Group members are not verified. Desk registrations (`POST /visitor-registrations`) do not need it.
+
 
 No sign-in. Header `X-Viman-Request: 1`. Same registration rules as the desk. The phone page asks the visitor to open the VIMAN app or use this form. A repeat visit for the same mobile and date keeps one open registration and returns a pass. A returning visitor may send `proof` from `POST /public/visitors/match`. That save updates the confirmed visitor, including a changed mobile number when the new number is free. If that visit date has no photograph yet, the previous photograph is kept.
 
@@ -270,11 +305,33 @@ Permission: `visitors.view`. Open registrations, 25 per page. ID proof numbers a
 
 Permission: `visitors.create`. Header `X-Viman-Request: 1`.
 
-Creates a registration, or updates the open registration for the same mobile number and visit date. A photograph is required unless that open registration already has one. An ID proof is optional. When a photograph is sent, it is a `data:image/jpeg` or `data:image/png` value stored as a file. The response includes `continued` and the registration. `idProofMasked` is empty when no ID number was stored. The full ID number is not returned.
+Creates a registration, or updates the open registration for the same mobile number and visit date. A photograph is required unless that open registration already has one. An ID proof is optional (`idProofType`, `idProofNumber`, `idProofName`). When a photograph is sent, it is a `data:image/jpeg` or `data:image/png` value stored as a file, and **`photoLatitude` / `photoLongitude` (WGS84) are required** — captured at camera time on web and mobile. Stored on `visitor_registrations.photo_latitude` / `photo_longitude`. The response includes `continued` and the registration (including those coordinates when present).
+
+**ID proof at rest:** when `ID_PROOF_ENCRYPTION_KEY` is set, `idProofNumber` and `idProofName` are stored with AES-256-GCM (`enc:v1:…`). **Encrypt-on-write:** new or replaced values are encrypted on save; legacy plaintext rows stay until the next write that replaces them (no bulk migrate). Plaintext proof numbers/names are never logged. Lists always include `idProofMasked`. Full `idProofNumber` / `idProofName` are returned only when system setting `id_proof_view_decrypted` is `true`.
+
+Optional `faceMatchConsent` (boolean, also on each group member) stores an appearance embedding with that registration when a photograph is present. The response includes `face: { stored, reason }` for the lead visitor. The embedding is encrypted, omitted from audit logs, kept for `FACE_RETENTION_DAYS` (default 90), and is not stored when the ID proof type is Aadhaar. Model, thresholds, and limits: `docs/face-recognition.md`.
+
+## POST /visitor-registrations/face-suggest
+
+Permission: `visitors.create`. Header `X-Viman-Request: 1`.
+
+Body `{ "photo": "data:image/jpeg;base64,...", "locationId": "...", "faceMatchConsent": true }`. Compares the photograph with consented embeddings at that location inside the retention window. Does not store the probe and does not check anyone in. `autoCheckIn` is false. A strong suggestion can fill the desk form after staff confirm it. A weak suggestion returns name and registration number only, with `canConfirm: false`. Without consent the body is rejected.
 
 ## GET /visitor-registrations/:id/photo
 
 Signed in, with `visitors.view`, `visitors.create`, or `visitors.checkin`. Returns the image. It is not a public URL.
+
+## POST /visitor-registrations/ocr
+
+Permission: `visitors.create`. Header `X-Viman-Request: 1`.
+
+Body `{ "documentType": "DRIVING LICENCE" | "PAN" | "VOTER ID", "image": "data:image/jpeg;base64,..." }` (PNG and PDF also accepted, max 8 MB). Calls Unfyd `ExtractData`, returns mapped `idProofType`, `idProofNumber`, and `name` for the desk form. Does not save the registration and does not return the raw Unfyd payload. If nothing maps, `message` includes the Unfyd key names (not the values).
+
+Env: `UNFYD_OCR_BASE_URL` (default live Unfyd prism), `UNFYD_OCR_BOT_ID`, `UNFYD_PUBLIC_BASE_URL` (public https API origin, no path). That origin is the normal case: Unfyd must be able to GET it. On a laptop only, ngrok or Cloudflare can expose port 4000. Restart the API after changing the origin. The temp file is deleted when Unfyd responds.
+
+## GET /visitor-registrations/ocr-temp/:id
+
+Public. Serves `uploads/ocr-temp/<uuid>.jpg`, `.png`, or `.pdf`. A file is served when the in-memory entry is gone, the file exists, and it is younger than 15 minutes. The file is removed when ExtractData returns. Older files are deleted.
 
 ## POST /visitor-registrations/:id/pass
 
@@ -321,3 +378,24 @@ Permission: `reports.view`. The signed-in person must have `visitors.approve`, o
 ## GET /visitor-registrations/on-site
 
 Permission: `visitors.checkin`. Visitors who are checked in and not yet checked out.
+
+## GET /public/otp
+
+Public. `{ "required": true }` when mobile verification is switched on (the SMS settings are complete). The forms use it to show the verify step.
+
+## POST /public/otp/send
+
+Public. Header `X-Viman-Request: 1`. Body `{ "mobile": "9876543210" }`. Sends a 6 digit code by SMS. `200` `{ "sent": true, "resendAfterSeconds": 30 }`. `429` when asked too soon or too often. `503` `The code could not be sent. Try again.` when the SMS service fails.
+
+## POST /public/otp/verify
+
+Public. Body `{ "mobile": "...", "otp": "123456" }`. `200` `{ "mobileProof": "..." }`, valid 30 minutes for that number. Send it as `mobileProof` on `POST /public/registrations`. `400` for a wrong, expired, or missing code.
+
+## GET /locations
+Returns the locations the signed-in user can use: their own, or all for a user without a location. GET /public/locations returns the active locations for the visitor forms.
+
+## Location scoping
+These accept an optional locationId: GET /employees, GET /dashboard, GET /reports, GET /reports/hosts, GET /visitor-registrations (and /hosts, /search, /on-site, /phone-invite). A user with a location is always limited to it, and asking for another returns 403. POST /visitor-registrations, POST /public/registrations, and GET /public/hosts need a location, and the host must work there. POST /users takes locationId, which Reception requires. Towers and Bazullah take their location from the role.
+
+## Group registration
+POST /visitor-registrations and POST /public/registrations accept members (name, mobile, optional email, company, photo). isitorCount must equal members.length + 1, with at most 20 people and no repeated mobile number. The response is { continued, registration, pass, members: [{ registration, pass }] }.

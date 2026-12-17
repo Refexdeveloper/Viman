@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
+import { LocationFilter, useScopedLocation } from '../../../components/location';
 import { useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
 
@@ -8,6 +9,8 @@ type Purpose = { id: string; name: string };
 type Host = { id: string; employeeCode: string; name: string; departmentName: string };
 type Visit = {
   id: string;
+  locationName: string;
+  groupId: string | null;
   registrationNo: string;
   name: string;
   mobile: string;
@@ -18,14 +21,11 @@ type Visit = {
   arrivalTime: string;
   visitorCount: number;
   status: 'OPEN' | 'CHECKED_IN' | 'CHECKED_OUT';
-  approvalState: 'NOT_REQUIRED' | 'PENDING' | 'APPROVED' | 'REJECTED';
-  canDecide: boolean;
 };
 type Report = {
   total: number;
   page: number;
   pageSize: number;
-  approvalEnabled: boolean;
   purposes: Purpose[];
   visits: Visit[];
 };
@@ -33,8 +33,6 @@ type Report = {
 const STATUSES = [
   { value: '', label: 'Any status' },
   { value: 'EXPECTED', label: 'Expected' },
-  { value: 'WAITING', label: 'Waiting for approval' },
-  { value: 'REJECTED', label: 'Rejected' },
   { value: 'ON_SITE', label: 'On site' },
   { value: 'CHECKED_OUT', label: 'Checked out' },
 ];
@@ -42,7 +40,6 @@ const STATUSES = [
 export default function ReportsPage() {
   const me = useStaff();
   const canView = me.user.permissions.includes('reports.view');
-  const canUpdate = me.user.permissions.includes('settings.update');
   const today = todayInput();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
@@ -55,10 +52,12 @@ export default function ReportsPage() {
   const [data, setData] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(canView);
-  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState('');
+  const locationId = useScopedLocation(picked);
 
   function params(nextPage: number) {
     const search = new URLSearchParams();
+    if (locationId) search.set('locationId', locationId);
     if (from) search.set('from', from);
     if (to) search.set('to', to);
     if (purposeId) search.set('purposeId', purposeId);
@@ -75,10 +74,20 @@ export default function ReportsPage() {
 
   useEffect(() => {
     if (!canView) return;
+    setLoading(true);
     load(1)
       .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Something went wrong.'))
       .finally(() => setLoading(false));
-  }, [canView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, locationId]);
+
+  function chooseLocation(next: string) {
+    setPicked(next);
+    // A host belongs to one location, so a host chosen for another one no longer applies.
+    setHostId('');
+    setHostName('');
+    setHosts([]);
+  }
 
   function onFilter(event: FormEvent) {
     event.preventDefault();
@@ -96,37 +105,13 @@ export default function ReportsPage() {
       return;
     }
     try {
-      const result = await api<{ hosts: Host[] }>(`/reports/hosts?q=${encodeURIComponent(hostQuery.trim())}`);
+      const result = await api<{ hosts: Host[] }>(
+        `/reports/hosts?q=${encodeURIComponent(hostQuery.trim())}${locationId ? `&locationId=${encodeURIComponent(locationId)}` : ''}`,
+      );
       setHosts(result.hosts);
       if (!result.hosts.length) setError('No active host matches.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.');
-    }
-  }
-
-  async function toggleApproval(enabled: boolean) {
-    setBusy(true);
-    setError('');
-    try {
-      await api('/reports/approval', { method: 'PATCH', body: JSON.stringify({ enabled }) });
-      await load(data?.page ?? 1);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Something went wrong.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function decide(id: string, decision: 'approve' | 'reject') {
-    setBusy(true);
-    setError('');
-    try {
-      await api(`/reports/${id}/${decision}`, { method: 'POST' });
-      await load(data?.page ?? 1);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Something went wrong.');
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -144,18 +129,8 @@ export default function ReportsPage() {
         </div>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
-      {data ? (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={data.approvalEnabled}
-            disabled={!canUpdate || busy}
-            onChange={(event) => toggleApproval(event.target.checked)}
-          />
-          <span>Host must approve before check-in</span>
-        </label>
-      ) : null}
       <form className="panel panel-pad filters" onSubmit={onFilter}>
+        <LocationFilter value={picked} onChange={chooseLocation} />
         <label className="field">
           <span>From</span>
           <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
@@ -239,11 +214,11 @@ export default function ReportsPage() {
                 <tr>
                   <th>Number</th>
                   <th>Visitor</th>
+                  <th>Location</th>
                   <th>Host</th>
                   <th>Purpose</th>
                   <th>Date</th>
                   <th>Status</th>
-                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -254,27 +229,14 @@ export default function ReportsPage() {
                       {visit.name}
                       <div className="muted">{visit.company}</div>
                     </td>
+                    <td>{visit.locationName}</td>
                     <td>{visit.hostName}</td>
                     <td>{visit.purpose}</td>
                     <td>
                       {visit.visitDate} {visit.arrivalTime}
                     </td>
                     <td>
-                      <span className={statusTone(statusLabel(visit, data.approvalEnabled))}>
-                        {statusLabel(visit, data.approvalEnabled)}
-                      </span>
-                    </td>
-                    <td>
-                      {visit.canDecide ? (
-                        <div className="actions">
-                          <button className="btn btn-primary" type="button" disabled={busy} onClick={() => decide(visit.id, 'approve')}>
-                            Confirm
-                          </button>
-                          <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => decide(visit.id, 'reject')}>
-                            Reject
-                          </button>
-                        </div>
-                      ) : null}
+                      <span className={statusTone(statusLabel(visit))}>{statusLabel(visit)}</span>
                     </td>
                   </tr>
                 ))}
@@ -307,17 +269,13 @@ export default function ReportsPage() {
 
 function statusTone(label: string) {
   if (label === 'On site') return 'status good';
-  if (label === 'Rejected') return 'status bad';
-  if (label === 'Waiting for approval') return 'status warn';
   if (label === 'Expected') return 'status info';
   return 'status';
 }
 
-function statusLabel(visit: Visit, approvalEnabled: boolean) {
+function statusLabel(visit: Visit) {
   if (visit.status === 'CHECKED_IN') return 'On site';
   if (visit.status === 'CHECKED_OUT') return 'Checked out';
-  if (approvalEnabled && visit.approvalState === 'PENDING') return 'Waiting for approval';
-  if (approvalEnabled && visit.approvalState === 'REJECTED') return 'Rejected';
   return 'Expected';
 }
 

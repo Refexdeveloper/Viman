@@ -9,14 +9,23 @@ const PAGE_SIZE = 25;
 export class EmployeesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(rawQuery: string, rawPage: number) {
+  /**
+   * One page of employees. When locationId is set, only people who work at that
+   * site are returned. People at other Refex sites belong to no site here, so
+   * they only show when no location filter is set.
+   */
+  async list(rawQuery: string, rawPage: number, locationId?: string) {
     const q = rawQuery.trim();
     const page = rawPage > 0 ? rawPage : 1;
-    const where = q ? searchWhere(q) : {};
+    const parts: Prisma.EmployeeWhereInput[] = [];
+    if (q) parts.push(searchWhere(q));
+    if (locationId) parts.push({ locationId });
+    const where: Prisma.EmployeeWhereInput = parts.length ? { AND: parts } : {};
     const [total, rows] = await Promise.all([
       this.prisma.employee.count({ where }),
       this.prisma.employee.findMany({
         where,
+        include: { site: true },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { employeeCode: 'asc' }],
         skip: (page - 1) * PAGE_SIZE,
         take: PAGE_SIZE,
@@ -36,6 +45,8 @@ export class EmployeesService {
         email: row.email,
         mobile: row.mobile,
         location: row.location,
+        locationId: row.locationId,
+        siteName: row.site?.name ?? '',
         companyName: row.companyName,
         employmentStatus: row.employmentStatus,
         employmentStatusDescription: row.employmentStatusDescription,
@@ -49,7 +60,7 @@ export class EmployeesService {
 }
 
 function searchWhere(q: string): Prisma.EmployeeWhereInput {
-  const contains = { contains: q, mode: 'insensitive' as const };
+  const contains = { contains: q };
   const or: Prisma.EmployeeWhereInput[] = [
     { employeeCode: contains },
     { firstName: contains },
@@ -61,8 +72,8 @@ function searchWhere(q: string): Prisma.EmployeeWhereInput {
   if (parts.length >= 2) {
     or.push({
       AND: [
-        { firstName: { contains: parts[0], mode: 'insensitive' } },
-        { lastName: { contains: parts.slice(1).join(' '), mode: 'insensitive' } },
+        { firstName: { contains: parts[0] } },
+        { lastName: { contains: parts.slice(1).join(' ') } },
       ],
     });
   }

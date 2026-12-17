@@ -5,13 +5,15 @@ import { Dialog } from '../../../components/dialog';
 import { useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
 
-type RoleOption = { id: string; name: string };
+type RoleOption = { id: string; name: string; needsLocation?: boolean };
+type SiteOption = { id: string; name: string };
 type UserRow = {
   id: string;
   name: string;
   email: string;
   status: 'ACTIVE' | 'INACTIVE';
   role: RoleOption | null;
+  location: SiteOption | null;
 };
 
 export default function UsersPage() {
@@ -28,6 +30,8 @@ export default function UsersPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [roleId, setRoleId] = useState('');
+  const [sites, setSites] = useState<SiteOption[]>([]);
+  const [locationId, setLocationId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -35,9 +39,10 @@ export default function UsersPage() {
   const [deactivating, setDeactivating] = useState(false);
 
   async function load() {
-    const data = await api<{ users: UserRow[]; roles: RoleOption[] }>('/users');
+    const data = await api<{ users: UserRow[]; roles: RoleOption[]; locations: SiteOption[] }>('/users');
     setUsers(data.users);
     setRoles(data.roles);
+    setSites(data.locations);
   }
 
   useEffect(() => {
@@ -53,9 +58,12 @@ export default function UsersPage() {
     setEmail('');
     setPassword('');
     setRoleId('');
+    setLocationId('');
     setFieldErrors({});
     setFormError('');
   }
+
+  const roleNeedsLocation = roles.find((role) => role.id === roleId)?.needsLocation ?? false;
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -64,6 +72,7 @@ export default function UsersPage() {
     if (!email.trim()) next.email = 'Enter an email.';
     if (password.length < 8) next.password = 'Use at least 8 characters.';
     if (!roleId) next.roleId = 'Choose a role.';
+    if (roleNeedsLocation && !locationId) next.locationId = 'Choose a location for this role.';
     setFieldErrors(next);
     setFormError('');
     if (Object.keys(next).length) return;
@@ -71,7 +80,13 @@ export default function UsersPage() {
     try {
       await api('/users', {
         method: 'POST',
-        body: JSON.stringify({ name: name.trim(), email: email.trim(), password, roleId }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          roleId,
+          ...(locationId ? { locationId } : {}),
+        }),
       });
       closeForm();
       await load();
@@ -143,6 +158,21 @@ export default function UsersPage() {
             </select>
             {fieldErrors.roleId ? <span className="field-error">{fieldErrors.roleId}</span> : null}
           </label>
+          <label className="field">
+            <span>{roleNeedsLocation ? 'Location' : 'Location (optional)'}</span>
+            <select value={locationId} onChange={(event) => setLocationId(event.target.value)}>
+              <option value="">{roleNeedsLocation ? 'Choose a location' : 'All locations'}</option>
+              {sites.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {site.name}
+                </option>
+              ))}
+            </select>
+            <p className="hint">
+              A person with a location only sees that location&apos;s employees, visitors, and reports.
+            </p>
+            {fieldErrors.locationId ? <span className="field-error">{fieldErrors.locationId}</span> : null}
+          </label>
           <div className="actions" style={{ marginTop: 16 }}>
             <button className="btn btn-secondary" type="button" onClick={closeForm} disabled={saving}>
               Cancel
@@ -162,6 +192,7 @@ export default function UsersPage() {
                 <th>Name</th>
                 <th>Email</th>
                 <th>Role</th>
+                <th>Location</th>
                 <th>Status</th>
                 <th></th>
               </tr>
@@ -172,6 +203,7 @@ export default function UsersPage() {
                   <td>{user.name}</td>
                   <td>{user.email}</td>
                   <td>{user.role?.name ?? '—'}</td>
+                  <td>{user.location?.name ?? 'All locations'}</td>
                   <td>
                     <span className="status">
                       <span className={user.status === 'ACTIVE' ? 'dot active' : 'dot inactive'} />

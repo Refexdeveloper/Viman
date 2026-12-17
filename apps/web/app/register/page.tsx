@@ -1,75 +1,156 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { PassPreview, PassSheet } from '../../components/pass-sheet';
-import { Purpose, VisitorForm } from '../../components/visitor-form';
+import { useEffect, useMemo, useState } from 'react';
+import { Logo } from '../../components/brand';
+import { PassSheet } from '../../components/pass-sheet';
+import { PassBundle, Purpose, SiteOption, VisitorForm } from '../../components/visitor-form';
 import { api } from '../../lib/api';
 
 export default function RegisterPage() {
   const [mode, setMode] = useState<'choice' | 'form' | 'pass'>('choice');
   const [appHint, setAppHint] = useState('');
   const [purposes, setPurposes] = useState<Purpose[]>([]);
+  const [locations, setLocations] = useState<SiteOption[]>([]);
+  const [locationId, setLocationId] = useState('');
   const [formError, setFormError] = useState('');
-  const [pass, setPass] = useState<PassPreview | null>(null);
-  const [photo, setPhoto] = useState('');
+  const [bundle, setBundle] = useState<PassBundle | null>(null);
+  const [fromQr, setFromQr] = useState(false);
 
   useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('location')?.toLowerCase() ?? '';
+    if (code) setFromQr(true);
+
     api<{ purposes: Purpose[] }>('/public/purposes')
       .then((data) => setPurposes(data.purposes))
       .catch(() => setFormError('The registration form could not be loaded.'));
+    api<{ locations: SiteOption[] }>('/public/locations')
+      .then((data) => {
+        setLocations(data.locations);
+        const match = data.locations.find((location) => location.code.toLowerCase() === code);
+        if (match) {
+          setLocationId(match.id);
+          // QR already picked the site — skip the app/browser choice and open the form.
+          if (code) setMode('form');
+        }
+      })
+      .catch(() => setFormError('The registration form could not be loaded.'));
   }, []);
+
+  const locationCode = useMemo(() => {
+    const chosen = locations.find((location) => location.id === locationId);
+    return chosen?.code?.toLowerCase() ?? '';
+  }, [locations, locationId]);
 
   function openApp() {
     setAppHint('');
-    window.location.href = 'viman://register';
+    const params = new URLSearchParams();
+    if (locationCode) params.set('location', locationCode);
+    // App talks through the same hosted web origin + /backend rewrite — no separate API URL.
+    params.set('api', `${window.location.origin}/backend`);
+    window.location.href = `viman://register?${params.toString()}`;
     window.setTimeout(() => {
-      setAppHint('If the app did not open, register on this phone.');
+      setAppHint('If the app did not open, continue registering on this phone.');
     }, 1200);
   }
 
+  const chosen = locations.find((location) => location.id === locationId);
+
   return (
-    <main className="phone-page">
-      <p className="wordmark">Viman</p>
-      {mode === 'choice' ? (
-        <>
-          <h1>Register your visit</h1>
-          <p className="lede">Use the VIMAN app if it is installed, or register on this phone.</p>
-          <div className="choice-stack">
-            <button className="btn btn-primary" type="button" onClick={openApp}>
-              Open the VIMAN app
-            </button>
-            <button className="btn btn-secondary" type="button" onClick={() => setMode('form')}>
-              Register on this phone
-            </button>
-          </div>
-          {appHint ? <p className="hint">{appHint}</p> : null}
-          {formError ? <p className="form-error">{formError}</p> : null}
-          <p className="hint">
-            <a className="linkish" href="/visit">
-              Visitor entrance
-            </a>
-          </p>
-        </>
-      ) : null}
-      {mode === 'form' ? (
-        <VisitorForm
-          heading="Register on this phone"
-          purposes={purposes}
-          onBack={() => setMode('choice')}
-          onPass={(next, nextPhoto) => {
-            setPass(next);
-            setPhoto(nextPhoto);
-            setMode('pass');
-          }}
-        />
-      ) : null}
-      {mode === 'pass' && pass ? (
-        <>
-          <h1>Your pass</h1>
-          <p className="lede">Print this visitor ID, or show it at reception.</p>
-          <PassSheet pass={pass} photoSrc={photo} onClose={() => setMode('choice')} />
-        </>
-      ) : null}
+    <main className="visit-shell">
+      <div className="visit-card">
+        <Logo />
+        {mode === 'choice' ? (
+          <>
+            <p className="visit-kicker">Visitor ID assigned when you submit</p>
+            <h1>Register your visit</h1>
+            {chosen ? <p className="location-fixed">{chosen.name}</p> : null}
+            <p className="lede">Use the VIMAN app if it is installed, or register on this phone.</p>
+            <div className="choice-row">
+              <button className="option-card" type="button" onClick={openApp}>
+                <span className="option-icon" aria-hidden>
+                  <PhoneIcon />
+                </span>
+                <span className="option-copy">
+                  <strong>Open the VIMAN app</strong>
+                  <small>Continues with this location automatically</small>
+                </span>
+              </button>
+              <button className="option-card" type="button" onClick={() => setMode('form')}>
+                <span className="option-icon" aria-hidden>
+                  <FormIcon />
+                </span>
+                <span className="option-copy">
+                  <strong>Register on this phone</strong>
+                  <small>Fill the form in the browser</small>
+                </span>
+              </button>
+            </div>
+            {appHint ? <p className="hint">{appHint}</p> : null}
+            {formError ? <p className="form-error">{formError}</p> : null}
+            <p className="hint">
+              Returning visitor?{' '}
+              <a className="linkish" href="/visit">
+                Look up your name or mobile
+              </a>
+            </p>
+          </>
+        ) : null}
+        {mode === 'form' ? (
+          <>
+            {fromQr ? (
+              <p className="hint">
+                Prefer the app?{' '}
+                <button className="linkish" type="button" onClick={openApp}>
+                  Open VIMAN
+                </button>
+              </p>
+            ) : null}
+            <VisitorForm
+              heading="Register on this phone"
+              purposes={purposes}
+              locations={locations}
+              initial={{ locationId }}
+              onBack={() => setMode('choice')}
+              onPass={(next) => {
+                setBundle(next);
+                setMode('pass');
+              }}
+            />
+          </>
+        ) : null}
+        {mode === 'pass' && bundle ? (
+          <>
+            <p className="visit-kicker">Show this at reception</p>
+            <h1>{bundle.more.length ? 'Your group passes' : 'Your pass'}</h1>
+            <p className="lede">Print these visitor IDs, or show them at reception.</p>
+            <PassSheet pass={bundle.pass} photoSrc={bundle.photo} signatureSrc={bundle.signature} more={bundle.more} onClose={() => setMode('choice')} />
+          </>
+        ) : null}
+      </div>
     </main>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+      <rect x="7" y="3" width="10" height="18" rx="2.2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M11 18h2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function FormIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+      <path d="M7 3.5h7.2L19 8.2V20.5H7V3.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      <path
+        d="M14 3.8V8.2H18.4M9.5 12.2h5.5M9.5 15.5h5.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }

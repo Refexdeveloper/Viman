@@ -1,4 +1,4 @@
-import { IsEmail, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class CreateUserDto {
   @IsString()
@@ -17,4 +17,9 @@ export class CreateUserDto {
 
   @IsUUID('4', { message: 'Choose a role.' })
   roleId: string;
+
+  /** The site this person works at. Leave out for access to every location. */
+  @IsOptional()
+  @IsUUID('4', { message: 'Choose a location.' })
+  locationId?: string;
 }

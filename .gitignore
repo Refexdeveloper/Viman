@@ -10,5 +10,6 @@ dist/
 .pgdata/
 uploads/
 apps/api/uploads/
+exports/
 coverage/
 *.tsbuildinfo

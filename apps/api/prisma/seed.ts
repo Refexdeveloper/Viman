@@ -30,12 +30,55 @@ const PERMISSIONS = [
 
 const ALL_KEYS = PERMISSIONS.map((permission) => permission.key);
 
-const ROLES: { name: string; permissions: string[] }[] = [
+/**
+ * `topUp` roles get any missing permission added every time the seed runs. Nothing is removed,
+ * so extra permissions an admin granted stay. Other roles are only filled in while they have none.
+ */
+const ROLES: { name: string; permissions: string[]; topUp?: boolean }[] = [
   { name: 'Super Administrator', permissions: ALL_KEYS },
   { name: 'Administrator', permissions: ['dashboard.view'] },
   { name: 'HR', permissions: ['dashboard.view'] },
-  { name: 'Reception', permissions: ['dashboard.view'] },
-  { name: 'Security', permissions: ['dashboard.view'] },
+  {
+    name: 'Reception',
+    permissions: [
+      'dashboard.view',
+      'visitors.view',
+      'visitors.create',
+      'visitors.checkin',
+      'employees.view',
+      'reports.view',
+    ],
+    topUp: true,
+  },
+  {
+    name: 'Visitor',
+    permissions: ['visitors.view', 'visitors.create'],
+    topUp: true,
+  },
+  {
+    name: 'Towers',
+    permissions: [
+      'dashboard.view',
+      'visitors.view',
+      'visitors.create',
+      'visitors.checkin',
+      'employees.view',
+      'reports.view',
+    ],
+    topUp: true,
+  },
+  {
+    name: 'Bazullah',
+    permissions: [
+      'dashboard.view',
+      'visitors.view',
+      'visitors.create',
+      'visitors.checkin',
+      'employees.view',
+      'reports.view',
+    ],
+    topUp: true,
+  },
   { name: 'Employee', permissions: ['dashboard.view'] },
 ];
 
@@ -65,7 +108,7 @@ async function main() {
       create: { name: role.name },
       update: {},
     });
-    if (role.name === 'Super Administrator') {
+    if (role.name === 'Super Administrator' || role.topUp) {
       for (const key of role.permissions) {
         const permissionId = byKey.get(key);
         if (!permissionId) continue;
@@ -110,6 +153,48 @@ async function main() {
     });
   }
 
+  // matchKeywords are compared with the Adrenalin REFEX_LOCATION text of each employee.
+  const locations = [
+    { code: 'TOWERS', name: 'Towers', matchKeywords: ['Refex Tower'], sortOrder: 10 },
+    { code: 'BAZULLAH', name: 'Bazullah Office', matchKeywords: ['Bazullah'], sortOrder: 20 },
+  ];
+  for (const location of locations) {
+    await prisma.location.upsert({
+      where: { code: location.code },
+      create: location,
+      update: {},
+    });
+  }
+
+  const visitorRole = await prisma.role.findUniqueOrThrow({ where: { name: 'Visitor' } });
+  const visitorPassword = await bcrypt.hash('welcome@2026', 12);
+  const visitorAccounts = [
+    { email: 'visitor.towers@viman.local', name: 'Towers visitor', code: 'TOWERS' },
+    { email: 'visitor.bazullah@viman.local', name: 'Bazullah visitor', code: 'BAZULLAH' },
+  ];
+  for (const account of visitorAccounts) {
+    const location = await prisma.location.findUniqueOrThrow({ where: { code: account.code } });
+    const existing = await prisma.user.findUnique({ where: { email: account.email } });
+    if (!existing) {
+      await prisma.user.create({
+        data: {
+          email: account.email,
+          name: account.name,
+          passwordHash: visitorPassword,
+          locationId: location.id,
+          roles: { create: { roleId: visitorRole.id } },
+        },
+      });
+      continue;
+    }
+    await prisma.user.update({ where: { id: existing.id }, data: { locationId: location.id, name: account.name } });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: existing.id, roleId: visitorRole.id } },
+      create: { userId: existing.id, roleId: visitorRole.id },
+      update: {},
+    });
+  }
+
   const purposes: { name: string; isOther: boolean }[] = [
     { name: 'Business Meeting', isOther: false },
     { name: 'Vendor Visit', isOther: false },
@@ -131,6 +216,18 @@ async function main() {
     });
   }
 
+  const securityRole = await prisma.role.findUnique({
+    where: { name: 'Security' },
+    include: { users: { include: { user: { include: { roles: true } } } } },
+  });
+  if (securityRole) {
+    for (const link of securityRole.users) {
+      const onlySecurity = link.user.roles.every((row) => row.roleId === securityRole.id);
+      if (onlySecurity) await prisma.user.delete({ where: { id: link.user.id } });
+    }
+    await prisma.role.delete({ where: { id: securityRole.id } });
+  }
+
   await prisma.systemSetting.upsert({
     where: { key: 'location_name' },
     create: { key: 'location_name', value: 'Head office' },
@@ -144,6 +241,11 @@ async function main() {
   await prisma.systemSetting.upsert({
     where: { key: 'host_approval' },
     create: { key: 'host_approval', value: 'false' },
+    update: {},
+  });
+  await prisma.systemSetting.upsert({
+    where: { key: 'id_proof_view_decrypted' },
+    create: { key: 'id_proof_view_decrypted', value: 'false' },
     update: {},
   });
 }

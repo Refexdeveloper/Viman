@@ -4,6 +4,7 @@ import { readFile } from 'fs/promises';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth-user';
 import { integrationEnvPath } from '../env-file';
+import { keywordList, matchLocationId } from '../locations/locations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmployeeDraft, PAGE_SIZE, mapEmployee, rowsFromPayload } from './map-employee';
 
@@ -29,13 +30,20 @@ export class EmployeeSyncService {
     try {
       const drafts = await this.pull(config);
       const syncedAt = new Date();
+      const sites = (
+        await this.prisma.location.findMany({
+          where: { active: true },
+          select: { id: true, matchKeywords: true },
+        })
+      ).map((site) => ({ id: site.id, matchKeywords: keywordList(site.matchKeywords) }));
       await this.prisma.$transaction(
         async (tx) => {
           for (const draft of drafts) {
+            const locationId = matchLocationId(sites, draft.location);
             await tx.employee.upsert({
               where: { employeeCode: draft.employeeCode },
-              create: { ...draft, syncedAt },
-              update: { ...draft, syncedAt },
+              create: { ...draft, locationId, syncedAt },
+              update: { ...draft, locationId, syncedAt },
             });
           }
         },

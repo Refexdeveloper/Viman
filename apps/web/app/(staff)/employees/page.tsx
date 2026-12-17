@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { Dialog } from '../../../components/dialog';
+import { LocationFilter, useScopedLocation } from '../../../components/location';
 import { useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
 
@@ -14,6 +15,8 @@ type EmployeeRow = {
   email: string;
   mobile: string | null;
   location: string;
+  locationId: string | null;
+  siteName: string | null;
   canHost: boolean;
 };
 
@@ -32,21 +35,32 @@ export default function EmployeesPage() {
   const [notice, setNotice] = useState('');
   const [page, setPage] = useState(1);
 
+  const [picked, setPicked] = useState('');
+  const locationId = useScopedLocation(picked);
+
   async function load(q: string, nextPage: number) {
     const params = new URLSearchParams();
     if (q.trim()) params.set('q', q.trim());
     params.set('page', String(nextPage));
+    if (locationId) params.set('locationId', locationId);
     const next = await api<EmployeeList>(`/employees?${params}`);
     setData(next);
     setPage(next.page);
   }
 
+  // Load again whenever the location changes, so the list always matches the chosen site.
   useEffect(() => {
     if (!canView) return;
-    load('', 1)
-      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Something went wrong.'))
+    setLoading(true);
+    setError('');
+    load(query, 1)
+      .catch((err: unknown) => {
+        setData(null);
+        setError(err instanceof ApiError ? err.message : 'Something went wrong.');
+      })
       .finally(() => setLoading(false));
-  }, [canView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, locationId]);
 
   function onSearch(event: FormEvent) {
     event.preventDefault();
@@ -95,6 +109,7 @@ export default function EmployeesPage() {
         ) : null}
       </div>
       <form className="search-row" onSubmit={onSearch}>
+        <LocationFilter value={picked} onChange={setPicked} />
         <label className="field">
           <span>Search</span>
           <input
@@ -124,6 +139,7 @@ export default function EmployeesPage() {
                   <th>Designation</th>
                   <th>Email</th>
                   <th>Mobile</th>
+                  <th>Site</th>
                   <th>Location</th>
                   <th>Host</th>
                 </tr>
@@ -137,6 +153,7 @@ export default function EmployeesPage() {
                     <td>{row.designation || '—'}</td>
                     <td>{row.email || '—'}</td>
                     <td>{row.mobile || '—'}</td>
+                    <td>{row.siteName || '—'}</td>
                     <td>{row.location || '—'}</td>
                     <td>
                       <span className="status">

@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth-user';
 import { canHost } from '../employees/map-employee';
 import { HOST_APPROVAL_KEY, isApprovalOn } from '../host-approval';
+import { LocationsService } from '../locations/locations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportQueryDto } from './dto/report-query.dto';
 
@@ -13,6 +14,7 @@ const reportInclude = {
   visitor: true,
   purpose: true,
   host: true,
+  location: true,
 } satisfies Prisma.VisitorRegistrationInclude;
 
 type ReportRow = Prisma.VisitorRegistrationGetPayload<{ include: typeof reportInclude }>;
@@ -22,11 +24,13 @@ export class ReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly locations: LocationsService,
   ) {}
 
   async list(query: ReportQueryDto, actor: AuthUser) {
     const { from, to } = reportRange(query.from, query.to);
-    const where = reportWhere(query, from, to);
+    const locationId = await this.locations.scope(actor, query.locationId);
+    const where = reportWhere(query, from, to, locationId);
     const page = query.page && query.page > 0 ? query.page : 1;
     const [total, rows, purposes, approvalEnabled] = await Promise.all([
       this.prisma.visitorRegistration.count({ where }),
@@ -50,14 +54,16 @@ export class ReportsService {
     };
   }
 
-  async hosts(rawQuery: string) {
+  async hosts(rawQuery: string, actor: AuthUser, requestedLocation?: string) {
     const q = rawQuery.trim();
     if (q.length < 2) return { hosts: [] };
-    const contains = { contains: q, mode: 'insensitive' as const };
+    const locationId = await this.locations.scope(actor, requestedLocation);
+    const contains = { contains: q };
     const rows = await this.prisma.employee.findMany({
       where: {
         employmentStatus: '1',
         dateOfExit: null,
+        ...(locationId ? { locationId } : {}),
         OR: [{ employeeCode: contains }, { firstName: contains }, { lastName: contains }, { departmentName: contains }],
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
@@ -94,7 +100,9 @@ export class ReportsService {
     const approvalEnabled = await this.approvalEnabled();
     if (!approvalEnabled) throw new BadRequestException('Host approval is turned off.');
     const row = await this.prisma.visitorRegistration.findUnique({ where: { id }, include: reportInclude });
-    if (!row) throw new NotFoundException('Registration was not found.');
+    if (!row || !this.locations.canSee(actor, row.locationId)) {
+      throw new NotFoundException('Registration was not found.');
+    }
     if (row.status === RegistrationStatus.CHECKED_IN) {
       throw new BadRequestException('This visitor is already checked in.');
     }
@@ -133,6 +141,8 @@ export class ReportsService {
       name: row.visitor.name,
       mobile: row.visitor.mobile,
       company: row.visitor.company,
+      locationName: row.location.name,
+      groupId: row.groupId,
       hostName: [row.host.firstName, row.host.lastName].filter(Boolean).join(' '),
       purpose: row.purpose.isOther ? row.customPurpose : row.purpose.name,
       visitDate: row.visitDate.toISOString().slice(0, 10),
@@ -150,8 +160,14 @@ export class ReportsService {
   }
 }
 
-function reportWhere(query: ReportQueryDto, from: Date, to: Date): Prisma.VisitorRegistrationWhereInput {
+function reportWhere(
+  query: ReportQueryDto,
+  from: Date,
+  to: Date,
+  locationId?: string,
+): Prisma.VisitorRegistrationWhereInput {
   const where: Prisma.VisitorRegistrationWhereInput = { visitDate: { gte: from, lte: to } };
+  if (locationId) where.locationId = locationId;
   if (query.purposeId) where.purposeId = query.purposeId;
   if (query.hostId) where.hostEmployeeId = query.hostId;
   if (query.status === 'EXPECTED') {

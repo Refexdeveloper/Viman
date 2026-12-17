@@ -49,7 +49,7 @@ Phase 1 permissions:
 | visitors.approve | yes | no |
 | reports.view | yes | no |
 
-Other roles are Administrator, HR, Reception, Security, and Employee. They can sign in and open the dashboard. A Super Administrator can grant them more of the permissions above.
+Other roles are Administrator, HR, Reception, Towers, Bazullah, and Employee. They can sign in and open the dashboard. A Super Administrator can grant them more of the permissions above.
 
 ## Dashboard counts
 

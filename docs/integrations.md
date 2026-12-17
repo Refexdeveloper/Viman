@@ -101,6 +101,14 @@ Do not send to `7358481818` unless someone is actually registering with that num
 
 Username and password stay in the environment. The working call uses `ApiKey` and `ClientId`.
 
+### Mobile verification (OTP)
+
+Public registrations (the browser pages and the mobile app) ask the visitor to verify their mobile number. The desk registration screen does not. The API sends the approved text above to that one number. The code has 6 digits, lasts 10 minutes, and is kept only as a salted hash in memory. It is never logged or stored in the database.
+
+The step is switched on when `SMS_BASE_URL`, `SMS_API_KEY`, `SMS_CLIENT_ID`, `SMS_SENDER_ID` and `SMS_TEMPLATE_ID` are all set. With any of them blank, registration works without it. The settings are read on each send, so no restart is needed.
+
+Limits: one code per number every 30 seconds, 5 per number per hour, 12 OTP requests per IP per 15 minutes, 5 wrong tries per code. A Dial4SMS reply with a non-zero `ErrorCode` counts as a failed send.
+
 Do not log the request URL. The API key is a query parameter. A later OTP step stores delivery status, not the OTP digits.
 
 ## Email
@@ -114,3 +122,30 @@ Environment, all optional until email is sent:
 - `SMTP_FROM`
 
 The settings screen can store these in the root `.env`. `SMTP_USER` and `SMTP_PASSWORD` are write-only. This release does not open an SMTP connection.
+
+## Phone registration QR (hosted)
+
+Set a reachable web origin so desk QR codes work without ngrok or opening the desk on a LAN IP:
+
+- `PUBLIC_WEB_ORIGIN` — preferred QR host (e.g. `http://10.5.7.225:3000` or `https://visitors.company.com`)
+- or non-localhost `WEB_ORIGIN` — used for CORS and, when public, for the QR
+
+Phones open `/register?location=…` on that host. The website calls the API through Next `/backend`. The Flutter APK calls the API origin directly and does not use `/backend`.
+
+## Unfyd ID proof OCR
+
+Desk Visitors uploads exactly one of Driving Licence, PAN Card, or Election Voter ID. The API posts to Unfyd `ExtractData` with DocumentType `DRIVING LICENCE`, `PAN`, or `VOTER ID` and maps field aliases (DL: `DLNO` / `Name`; PAN: `PAN_Number` / `PAN` / `Name`; Voter: `EPIC` / `Voter_ID_Number` / `Name`, plus common variants). Matching ignores case and spacing. The desk gets the mapped number and name only. The temp upload is deleted when Unfyd responds.
+
+- `UNFYD_OCR_BASE_URL` — default live prism host
+- `UNFYD_OCR_BOT_ID`
+- `UNFYD_PUBLIC_BASE_URL` — public https API origin, no path. Unfyd must be able to GET it. ngrok or Cloudflare is laptop-only.
+
+**Unfyd Document Configuration checklist (exact names + primary fields):** see [`docs/unfyd-ocr-setup.md`](unfyd-ocr-setup.md). Hand that file to whoever configures the bot / ExtractData entities.
+
+## ID proof encryption
+
+- `ID_PROOF_ENCRYPTION_KEY` — any long secret; hashed to a 32-byte AES-256-GCM key
+- Stores `id_proof_number` and `id_proof_name` as `enc:v1:…` when the key is set
+- **Encrypt-on-write** (not a one-time bulk migrate): legacy plaintext values remain until that registration’s proof fields are saved again
+- Decrypted values are returned only when system setting `id_proof_view_decrypted` is `true` (Super Admin toggle on Settings)
+- Never log plaintext proof numbers or proof names
