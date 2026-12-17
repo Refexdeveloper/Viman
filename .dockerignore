@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+**/.next
+**/dist
+apps/flutter/build
+.git
+.logs
+uploads
+**/.env
+apps/api/prisma/migrations-postgresql

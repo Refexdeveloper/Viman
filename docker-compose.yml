@@ -1,20 +1,51 @@
-# The app uses the local MySQL server. This Compose file still starts Postgres only.
+# One API container. OCR temp files and OTP codes live in that process.
+# MySQL is only reachable on the compose network. The site proxies /backend to http://api:4000.
 services:
-  postgres:
-    image: postgres:16
+  mysql:
+    image: mysql:8.4
     environment:
-      POSTGRES_USER: viman
-      POSTGRES_PASSWORD: viman
-      POSTGRES_DB: viman
-    ports:
-      - "5432:5432"
+      MYSQL_DATABASE: viman
+      MYSQL_USER: viman
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     volumes:
-      - viman_pg:/var/lib/postgresql/data
+      - viman_mysql:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U viman -d viman"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql://viman:${MYSQL_PASSWORD}@mysql:3306/viman
+      API_PORT: 4000
+    volumes:
+      - ./.env:/app/.env:ro
+      - viman_uploads:/app/apps/api/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_PROXY_TARGET: http://api:4000
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
 
 volumes:
-  viman_pg:
+  viman_mysql:
+  viman_uploads:

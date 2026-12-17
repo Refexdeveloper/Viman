@@ -44,7 +44,17 @@ One Linux server runs a single API process and the Next.js site. OCR temp files 
 2. From the repo root: `npm install`, `npm run db:migrate`, `npm run db:seed`.
 3. `npm run build -w @viman/api` and `npm run build -w @viman/web`.
 4. Start the API once with `npm run start -w @viman/api` (port `API_PORT`, default 4000, on this machine). Start the site with `npm run start -w @viman/web`.
-5. Terminate TLS on the proxy. The site keeps proxying `/backend` to `http://127.0.0.1:4000`. Allow a 12 MB request body and proxy read timeouts above 70 seconds so ID OCR can finish. Set `WEB_ORIGIN` and `PUBLIC_WEB_ORIGIN` to the public website origin. Set `UNFYD_PUBLIC_BASE_URL` to the public https API origin with no path, and make sure Unfyd can GET that origin.
+5. Terminate TLS on the proxy. On this machine the site proxies `/backend` to `http://127.0.0.1:4000`. In Docker that target is `http://api:4000`. Allow a 12 MB request body and proxy read timeouts above 70 seconds so ID OCR can finish. Set `WEB_ORIGIN` and `PUBLIC_WEB_ORIGIN` to the public website origin. Set `UNFYD_PUBLIC_BASE_URL` to the public https API origin with no path, and make sure Unfyd can GET that origin.
+
+## Docker
+
+On the Linux server, install Docker and copy this repo. Copy `.env.example` to `.env` and fill the production keys, plus `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`. Do not commit `.env`.
+
+```
+docker compose up -d --build
+```
+
+This starts MySQL, one API container, and the website. The API runs the MySQL migrations and seed on startup. The site is on port 3000 and the API on port 4000. Put TLS in front of both. Do not start a second API container. OCR uploads and signatures are stored in the `viman_uploads` volume.
 6. After a phone can open the API, build the release APK. It is debug-signed for sideload:
 
 ```
