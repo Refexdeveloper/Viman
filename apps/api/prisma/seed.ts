@@ -195,6 +195,34 @@ async function main() {
     });
   }
 
+  const receptionRole = await prisma.role.findUniqueOrThrow({ where: { name: 'Reception' } });
+  const receptionAccounts = [
+    { email: 'reception.towers@viman.local', name: 'Towers reception', code: 'TOWERS' },
+    { email: 'reception.bazullah@viman.local', name: 'Bazullah reception', code: 'BAZULLAH' },
+  ];
+  for (const account of receptionAccounts) {
+    const location = await prisma.location.findUniqueOrThrow({ where: { code: account.code } });
+    const existing = await prisma.user.findUnique({ where: { email: account.email } });
+    if (!existing) {
+      await prisma.user.create({
+        data: {
+          email: account.email,
+          name: account.name,
+          passwordHash: visitorPassword,
+          locationId: location.id,
+          roles: { create: { roleId: receptionRole.id } },
+        },
+      });
+      continue;
+    }
+    await prisma.user.update({ where: { id: existing.id }, data: { locationId: location.id, name: account.name } });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: existing.id, roleId: receptionRole.id } },
+      create: { userId: existing.id, roleId: receptionRole.id },
+      update: {},
+    });
+  }
+
   const purposes: { name: string; isOther: boolean }[] = [
     { name: 'Business Meeting', isOther: false },
     { name: 'Vendor Visit', isOther: false },
