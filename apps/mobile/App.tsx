@@ -83,6 +83,7 @@ type Pass = {
   departmentName: string;
   purpose: string;
   visitDate: string;
+  arrivalTime?: string;
   validUntil: string;
   locationName: string;
   qrDataUrl: string;
@@ -599,8 +600,6 @@ function RegisterScreen({
     if (!form.purposeId) next.purposeId = 'Choose a purpose.';
     if (purpose?.isOther && form.customPurpose.trim().length < 2) next.customPurpose = 'Enter the purpose.';
     if (!form.hostEmployeeId) next.host = 'Choose a host.';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.visitDate)) next.visitDate = 'Enter the visit date as YYYY-MM-DD.';
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.arrivalTime)) next.arrivalTime = 'Enter the arrival time as HH:MM.';
     if (!form.visitorCount || Number(form.visitorCount) < 1) next.visitorCount = 'Enter the number of visitors.';
     if (!photo) next.photo = 'Take a photograph.';
     else if (!photoGeo) next.photo = 'Allow location so latitude and longitude can be stored with the photograph.';
@@ -651,8 +650,8 @@ function RegisterScreen({
                 }
               : {}),
           })),
-          visitDate: form.visitDate,
-          arrivalTime: form.arrivalTime,
+          visitDate: todayInput(),
+          arrivalTime: nowTime(),
           remarks: '',
           photo,
           photoLatitude: photoGeo!.latitude,
@@ -1013,22 +1012,6 @@ function RegisterScreen({
             ))}
           </View>
         ) : null}
-        <Field label="Visit date" error={errors.visitDate}>
-          <TextInput
-            value={form.visitDate}
-            onChangeText={(value) => setField('visitDate', value)}
-            placeholder="YYYY-MM-DD"
-            style={styles.input}
-          />
-        </Field>
-        <Field label="Arrival time" error={errors.arrivalTime}>
-          <TextInput
-            value={form.arrivalTime}
-            onChangeText={(value) => setField('arrivalTime', value)}
-            placeholder="HH:MM"
-            style={styles.input}
-          />
-        </Field>
         <View style={styles.consentBox}>
           <Text style={styles.consentTitle}>Returning visitor face match</Text>
           <Text style={styles.consentCopy}>
@@ -1088,7 +1071,13 @@ function PassScreen({ items, onAgain }: { items: PassItem[]; onAgain: () => void
     setPrintError('');
     setPrinting(true);
     try {
-      await Print.printAsync({ html: visitorIdsHtml(items) });
+      await Print.printAsync({
+        html: visitorIdsHtml(items),
+        width: 176,
+        height: 82,
+        orientation: Print.Orientation.landscape,
+        margins: { left: 4, top: 3, right: 4, bottom: 3 },
+      });
     } catch {
       setPrintError('This phone could not open printing.');
     } finally {
@@ -1299,37 +1288,69 @@ function nowTime() {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-/** Every ID goes on its own printed page. */
+/** One visitor ID per 62 mm × 29 mm small address label. */
 function visitorIdsHtml(items: PassItem[]) {
   const pages = items
     .map(({ pass, photo }, index) => {
-      const picture = photo
-        ? `<img src="${photo}" alt="" style="width:140px;height:140px;object-fit:cover;margin-top:12px" />`
-        : '';
+      const picture = photo ? `<img class="photo" src="${photo}" alt="" />` : '';
       const breakBefore = index > 0 ? 'page-break-before:always;break-before:page;' : '';
       const row = (label: string, value: string) =>
-        `<tr><td style="color:#6e675f;padding:4px 16px 4px 0">${label}</td><td style="padding:4px 0">${escapeHtml(value)}</td></tr>`;
-      return `<section style="${breakBefore}text-align:center">
-    <img src="${LOGO_DATA_URL}" alt="Refex One" style="height:36px;width:auto" />
-    <p style="letter-spacing:0.12em;font-weight:700;margin:10px 0 0">VISITOR PASS</p>
-    ${picture}
-    <h1 style="font-size:22px;margin:12px 0 4px">${escapeHtml(pass.name.toUpperCase())}</h1>
-    <p style="margin:0;font-weight:600">Visitor ID: ${escapeHtml(pass.registrationNo)}</p>
-    <h3 style="text-align:left;margin:16px 0 4px">Visitor Details</h3>
-    <table style="text-align:left;border-collapse:collapse;width:100%">
-      ${row('Company', pass.company)}
-      ${row('Mobile', formatMobile(pass.mobile))}
-      ${row('Purpose', pass.purpose)}
-      ${row('Host', pass.hostName)}
-      ${row('Department', pass.departmentName || '-')}
-      ${row('Date', formatDay(pass.visitDate))}
-    </table>
+        `<tr><td class="label">${label}</td><td class="value">${escapeHtml(value)}</td></tr>`;
+      const time = pass.arrivalTime ? row('Time', formatTime(pass.arrivalTime)) : '';
+      return `<section style="${breakBefore}">
+    <div class="head">
+      <img class="logo" src="${LOGO_DATA_URL}" alt="Refex One" />
+      <p class="title">VISITOR PASS</p>
+    </div>
+    <div class="row">
+      ${picture}
+      <div class="text">
+        <h1>${escapeHtml(pass.name.toUpperCase())}</h1>
+        <p class="id">Visitor ID: ${escapeHtml(pass.registrationNo)}</p>
+        <table>
+          ${row('Company', pass.company)}
+          ${row('Mobile', formatMobile(pass.mobile))}
+          ${row('Purpose', pass.purpose)}
+          ${row('Host', pass.hostName)}
+          ${row('Department', pass.departmentName || '-')}
+          ${row('Date', formatDay(pass.visitDate))}
+          ${time}
+        </table>
+      </div>
+    </div>
   </section>`;
     })
     .join('\n');
   return `<!DOCTYPE html>
 <html>
-  <body style="font-family:sans-serif;color:#1e1a16;margin:24px">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @page { size: 62mm 29mm; margin: 1mm 1.5mm; }
+      body { font-family: sans-serif; color: #000; margin: 0; }
+      section { width: 59mm; height: 27mm; overflow: hidden; }
+      .head { display: flex; align-items: center; gap: 2mm; height: 3.5mm; }
+      .logo { height: 3.2mm; width: auto; }
+      .title { margin: 0; font-size: 7pt; font-weight: 700; letter-spacing: 0.08em; }
+      .row { display: flex; gap: 1.5mm; margin-top: 0.4mm; }
+      .photo { width: 14mm; height: 16mm; object-fit: cover; }
+      .text { flex: 1; min-width: 0; text-align: left; }
+      h1 {
+        font-size: 8pt;
+        line-height: 1.1;
+        margin: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .id { margin: 0; font-size: 6.5pt; font-weight: 600; }
+      table { width: 100%; border-collapse: collapse; }
+      td { font-size: 6pt; line-height: 1.15; color: #111; padding: 0; }
+      td.label { white-space: nowrap; padding-right: 1mm; }
+      td.value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30mm; }
+    </style>
+  </head>
+  <body>
   ${pages}
   </body>
 </html>`;
@@ -1390,6 +1411,12 @@ function formatDay(value: string) {
   const [year, month, date] = value.split('-').map(Number);
   if (!year || !month || !date) return value;
   return `${String(date).padStart(2, '0')}-${MONTHS[month - 1]}-${year}`;
+}
+
+/** 09:30 */
+function formatTime(value: string) {
+  const match = value.match(/([01]\d|2[0-3]):[0-5]\d/);
+  return match ? match[0] : value;
 }
 
 function formatMobile(value: string) {

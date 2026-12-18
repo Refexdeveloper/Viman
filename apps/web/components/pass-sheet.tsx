@@ -13,6 +13,8 @@ export type PassPreview = {
   departmentName: string;
   purpose: string;
   visitDate: string;
+  /** Arrival time, HH:mm. Printed on the label. Hidden on screen. */
+  arrivalTime?: string;
   validUntil: string;
   locationName: string;
   qrDataUrl: string;
@@ -94,8 +96,14 @@ function PassCard({ pass, photoSrc, signatureSrc }: PassEntry) {
           <dt>Date</dt>
           <dd>{formatDay(pass.visitDate)}</dd>
         </div>
+        {pass.arrivalTime ? (
+          <div className="pass-time" hidden>
+            <dt>Time</dt>
+            <dd>{formatTime(pass.arrivalTime)}</dd>
+          </div>
+        ) : null}
         {signatureSrc ? (
-          <div>
+          <div className="pass-signature-row">
             <dt>Signature</dt>
             <dd>
               <img className="pass-signature" src={signatureSrc} alt="" />
@@ -118,4 +126,10 @@ function formatDay(value: string) {
 
 function formatMobile(value: string) {
   return formatMobileDisplay(value);
+}
+
+/** 09:30 */
+function formatTime(value: string) {
+  const match = value.match(/([01]\d|2[0-3]):[0-5]\d/);
+  return match ? match[0] : value;
 }

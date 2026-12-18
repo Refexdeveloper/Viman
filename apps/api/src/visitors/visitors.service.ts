@@ -942,6 +942,7 @@ export class VisitorsService {
       departmentName: row.host.departmentName,
       purpose: row.purpose.isOther ? row.customPurpose : row.purpose.name,
       visitDate: row.visitDate.toISOString().slice(0, 10),
+      arrivalTime: row.arrivalTime,
       validUntil: validUntil(row.visitDate, row.arrivalTime, hours).toISOString(),
       locationName: row.location.name,
       qrDataUrl: await qrDataUrl(token),
