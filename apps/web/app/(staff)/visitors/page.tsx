@@ -17,7 +17,7 @@ import { FaceConsent } from '../../../components/face-consent';
 import { PhotoCapture } from '../../../components/photo-capture';
 import { PrivacyConsent } from '../../../components/privacy-consent';
 import { SignaturePad } from '../../../components/signature-pad';
-import { LocationOption, useStaff } from '../../../components/staff';
+import { canChooseLocation, isVisitorDesk, LocationOption, useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
 import { isValidMobile, normalizeMobile } from '../../../lib/phone';
 
@@ -118,8 +118,11 @@ function ocrTypeFor(proofType: string) {
 
 export default function VisitorsPage() {
   const me = useStaff();
+  const visitorDesk = isVisitorDesk(me);
+  const chooseLocationAllowed = canChooseLocation(me);
   const canView = me.user.permissions.includes('visitors.view');
   const canCreate = me.user.permissions.includes('visitors.create');
+  const [entry, setEntry] = useState<'home' | 'new' | 'return'>('home');
   const [purposes, setPurposes] = useState<Purpose[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [photo, setPhoto] = useState('');
@@ -257,6 +260,23 @@ export default function VisitorsPage() {
     setHosts([]);
   }
 
+  function openEntry(next: 'new' | 'return') {
+    setForm(EMPTY);
+    setPhoto('');
+    setSignature('');
+    setPhotoGeo(null);
+    setKeptPhoto(null);
+    setHostQuery('');
+    setHosts([]);
+    setVisitorQuery('');
+    setKnownVisitors([]);
+    setFieldErrors({});
+    setFormError('');
+    setNotice('');
+    setPrivacyConsent(false);
+    setEntry(next);
+  }
+
   const selectedPurpose = purposes.find((purpose) => purpose.id === form.purposeId);
 
   function setField(key: keyof typeof EMPTY, value: string) {
@@ -265,7 +285,7 @@ export default function VisitorsPage() {
 
   useEffect(() => {
     const query = hostQuery.trim();
-    if (!locationId || query.length < 2 || (form.hostEmployeeId && query === form.hostName)) {
+    if (!locationId || (form.hostEmployeeId && query === form.hostName)) {
       setHosts([]);
       return;
     }
@@ -275,7 +295,10 @@ export default function VisitorsPage() {
         .then((data) => {
           if (cancelled) return;
           setHosts(data.hosts);
-          setFieldErrors((current) => ({ ...current, host: data.hosts.length ? '' : 'No active host matches.' }));
+          setFieldErrors((current) => ({
+            ...current,
+            host: query.length >= 2 && data.hosts.length === 0 ? 'No active host matches.' : '',
+          }));
         })
         .catch((err: unknown) => {
           if (cancelled) return;
@@ -286,7 +309,7 @@ export default function VisitorsPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [hostQuery, form.hostEmployeeId, form.hostName, locationId]);
+  }, [hostQuery, form.hostEmployeeId, form.hostName, locationId, entry]);
 
   // Returning visitor: type a name or mobile and pick a match to fill the form.
   useEffect(() => {
@@ -427,7 +450,7 @@ export default function VisitorsPage() {
     const next: Record<string, string> = {};
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid work email.';
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid work email.';
     if (form.personalEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.personalEmail.trim())) {
       next.personalEmail = 'Enter a valid personal email.';
     }
@@ -610,10 +633,20 @@ export default function VisitorsPage() {
       <div className="no-print desk-visitors visit-shell">
       <div className="page-head">
         <div>
-          <h1>Visitors</h1>
-          <p className="lede">Register a visitor for a host and a visit date.</p>
+          <h1>{visitorDesk ? 'Registration' : 'Visitors'}</h1>
+          <p className="lede">
+            {visitorDesk
+              ? 'Show this code, or register a new or returning visitor on this screen.'
+              : 'Register a visitor for a host and a visit date.'}
+          </p>
         </div>
       </div>
+      {visitorDesk && entry !== 'home' ? (
+        <button className="btn btn-secondary" type="button" onClick={() => setEntry('home')}>
+          Back
+        </button>
+      ) : null}
+      {!visitorDesk && chooseLocationAllowed ? (
       <section className="visit-card">
         <LocationCards
           locations={me.locations}
@@ -623,21 +656,13 @@ export default function VisitorsPage() {
           onChange={chooseLocation}
         />
         {fieldErrors.locationId ? <span className="field-error">{fieldErrors.locationId}</span> : null}
-        <p className="hint">
-          Hosts, the phone QR code, and the list below all follow this location.
-        </p>
       </section>
-      {canCreate ? (
+      ) : null}
+      {canCreate && (!visitorDesk || entry === 'home') ? (
         <section className="visit-card invite-panel">
-          <h2 className="panel-title">QR registration (phone)</h2>
-          <p className="hint">
-            Visitors scan this code to register on their phone for this location (browser form, or VIMAN app with
-            server + location filled in). Set <code>PUBLIC_WEB_ORIGIN</code> or a non-localhost{' '}
-            <code>WEB_ORIGIN</code> to the hosted address phones use so the QR stays correct even if the desk is
-            open on localhost.
-          </p>
+          <h2 className="panel-title">Scan for registration</h2>
           {!locationId ? (
-            <p className="hint">Choose a location above to show the registration QR code.</p>
+            <p className="hint">Choose a location to show the registration QR code.</p>
           ) : inviteBusy && !invite ? (
             <p className="hint">Loading QR…</p>
           ) : invite?.qrDataUrl ? (
@@ -657,10 +682,6 @@ export default function VisitorsPage() {
                     Print QR
                   </button>
                 </div>
-                <p className="hint">
-                  Phone and desk must reach this address on the same network (or a public URL). Optional app:{' '}
-                  <a href="/viman.apk">download APK</a>.
-                </p>
               </div>
             </div>
           ) : (
@@ -669,15 +690,33 @@ export default function VisitorsPage() {
               http://192.168.x.x:3000) or a hostname the phone can open, then refresh.
             </p>
           )}
+          {visitorDesk ? (
+            <div className="choice-row">
+              <button className="option-card" type="button" onClick={() => openEntry('new')}>
+                <span className="option-copy">
+                  <strong>New visitor</strong>
+                  <small>First visit at this site</small>
+                </span>
+              </button>
+              <button className="option-card" type="button" onClick={() => openEntry('return')}>
+                <span className="option-copy">
+                  <strong>Returning visitor</strong>
+                  <small>We already have their details</small>
+                </span>
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
-      {canCreate ? (
+      {canCreate && (!visitorDesk || entry !== 'home') ? (
         <form className="visit-card visit-form" onSubmit={onSubmit} noValidate>
           <p className="visit-kicker">Visitor ID assigned when you save</p>
-          <h2>Register a visitor</h2>
+          <h2>{entry === 'return' ? 'Returning visitor' : entry === 'new' ? 'New visitor' : 'Register a visitor'}</h2>
           {formError ? <p className="form-error">{formError}</p> : null}
           {notice ? <p className="hint">{notice}</p> : null}
           <div className="visit-grid">
+          {!visitorDesk || entry === 'return' ? (
+          <>
           <div className="field span-2">
             <span>Returning visitor</span>
             <div className="search-input">
@@ -732,6 +771,8 @@ export default function VisitorsPage() {
               ))}
             </div>
           ) : null}
+          </>
+          ) : null}
           <label className="field">
             <span>Visitor name</span>
             <input value={form.name ?? ''} onChange={(event) => setField('name', event.target.value)} />
@@ -747,6 +788,7 @@ export default function VisitorsPage() {
             <input
               type="email"
               value={form.email ?? ''}
+              placeholder="Optional"
               onChange={(event) => setField('email', event.target.value)}
             />
             {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
@@ -928,7 +970,7 @@ export default function VisitorsPage() {
               <SearchIcon />
               <input
                 value={hostQuery ?? ''}
-                placeholder={locationId ? 'Search host by name or code...' : 'Choose a location first'}
+                placeholder={locationId ? 'Hosts at this location — type to narrow' : 'Choose a location first'}
                 disabled={!locationId}
                 onChange={(event) => setHostQuery(event.target.value)}
               />
@@ -1057,9 +1099,9 @@ export default function VisitorsPage() {
           </div>
         </form>
       ) : null}
-      {listError ? <p className="form-error">{listError}</p> : null}
-      {canView && loading ? <p>Loading…</p> : null}
-      {canView && !loading ? (
+      {!visitorDesk && listError ? <p className="form-error">{listError}</p> : null}
+      {!visitorDesk && canView && loading ? <p>Loading…</p> : null}
+      {!visitorDesk && canView && !loading ? (
         <div className="visit-card">
           {rows.length === 0 ? (
             <p>No visitors are registered.</p>

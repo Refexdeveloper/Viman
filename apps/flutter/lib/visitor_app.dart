@@ -26,7 +26,7 @@ class VisitorApp extends StatefulWidget {
 }
 
 class _VisitorAppState extends State<VisitorApp> {
-  var step = 0;
+  var step = 1;
   var formEpoch = 0;
   var openingLink = false;
   var openedFromLink = false;
@@ -37,6 +37,10 @@ class _VisitorAppState extends State<VisitorApp> {
   @override
   void initState() {
     super.initState();
+    if (widget.api.base.trim().isEmpty) {
+      final defined = compileTimeApiBase();
+      if (defined != null) widget.api.base = defined;
+    }
     final link = kIsWeb ? Uri.base.queryParameters : const <String, String>{};
     final code = (link['location'] ?? '').trim();
     final apiParam = (link['api'] ?? '').trim();
@@ -136,16 +140,6 @@ class _VisitorAppState extends State<VisitorApp> {
         ),
       );
     }
-    if (step == 0) {
-      return ServerScreen(
-        initial: widget.api.base,
-        onSaved: (value) async {
-          widget.api.base = value;
-          await widget.api.rememberBase();
-          if (mounted) setState(() => step = 1);
-        },
-      );
-    }
     if (step == 1 || location == null) {
       return LocationScreen(
         api: widget.api,
@@ -194,7 +188,6 @@ class _VisitorAppState extends State<VisitorApp> {
       staff: widget.staff,
       location: location!,
       prefill: filled,
-      onChangeServer: widget.staff || openedFromLink || deployedWeb ? null : () => setState(() => step = 0),
       onMenu: () => setState(() {
         prefill = null;
         step = 2;
@@ -215,59 +208,6 @@ class _VisitorAppState extends State<VisitorApp> {
           ),
         );
       },
-    );
-  }
-}
-
-class ServerScreen extends StatefulWidget {
-  const ServerScreen({super.key, required this.initial, required this.onSaved});
-  final String initial;
-  final ValueChanged<String> onSaved;
-
-  @override
-  State<ServerScreen> createState() => _ServerScreenState();
-}
-
-class _ServerScreenState extends State<ServerScreen> {
-  late final controller = TextEditingController(text: widget.initial);
-  var error = '';
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  void save() {
-    final next = controller.text.trim();
-    if (!RegExp(r'^https?:\/\/[^/\s]+(?::\d+)?$', caseSensitive: false).hasMatch(next)) {
-      setState(() => error = 'Enter the API address, such as $suggestedServer');
-      return;
-    }
-    widget.onSaved(next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Viman')),
-      body: RefexWash(
-        child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const RefexLogo(),
-          const SizedBox(height: 16),
-          const Text('Connect to the desk', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: ink)),
-          const SizedBox(height: 8),
-          const Text('Enter the NestJS address, usually port 4000. A phone on the same network uses this computer’s address, not 127.0.0.1.', style: TextStyle(color: muted)),
-          const SizedBox(height: 20),
-          TextField(controller: controller, decoration: labeledField('DESK ADDRESS', Icons.dns_outlined, hint: suggestedServer), keyboardType: TextInputType.url),
-          if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error, style: const TextStyle(color: Color(0xFFE5304A)))),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: save, child: iconText(Icons.arrow_forward, 'Continue')),
-        ],
-        ),
-      ),
     );
   }
 }
@@ -442,7 +382,7 @@ class _VisitorBarState extends State<_VisitorBar> {
   }
 }
 
-class SiteMenu extends StatelessWidget {
+class SiteMenu extends StatefulWidget {
   const SiteMenu({
     super.key,
     required this.api,
@@ -460,7 +400,20 @@ class SiteMenu extends StatelessWidget {
   final Future<void> Function()? onSignOut;
 
   @override
+  State<SiteMenu> createState() => _SiteMenuState();
+}
+
+class _SiteMenuState extends State<SiteMenu> {
+  var tab = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final api = widget.api;
+    final location = widget.location;
+    final onNewVisitor = widget.onNewVisitor;
+    final onReturning = widget.onReturning;
+    final onChangeLocation = widget.onChangeLocation;
+    final onSignOut = widget.onSignOut;
     final wide = MediaQuery.sizeOf(context).width >= 800;
     final cards = [
       DeskFadeUp(
@@ -489,15 +442,24 @@ class SiteMenu extends StatelessWidget {
     final narrow = MediaQuery.sizeOf(context).width < 520;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: RefexWash(
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        onDestinationSelected: (value) => setState(() => tab = value),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.how_to_reg_outlined), label: 'Register'),
+          NavigationDestination(icon: Icon(Icons.qr_code_2_outlined), label: 'QR'),
+        ],
+      ),
+      body: tab == 1
+          ? RefexWash(child: RegistrationQrPage(api: api, site: location))
+          : RefexWash(
         child: SafeArea(
         child: ListView(
           padding: EdgeInsets.all(narrow ? 16 : 24),
           children: [
             _VisitorBar(api: api, onSignOut: onSignOut, narrow: narrow),
             const SizedBox(height: 16),
-            DeskFadeUp(child: StartQr(api: api, location: location)),
-            const SizedBox(height: 8),
             const Text('Register a new visitor, or find someone who has been here before.', style: TextStyle(color: muted)),
             const SizedBox(height: 20),
             if (!wide) ...cards,
@@ -522,6 +484,186 @@ class SiteMenu extends StatelessWidget {
       ),
     );
   }
+}
+
+class RegistrationQrPage extends StatefulWidget {
+  const RegistrationQrPage({super.key, required this.api, required this.site});
+  final VimanApi api;
+  final Map<String, dynamic>? site;
+
+  @override
+  State<RegistrationQrPage> createState() => _RegistrationQrPageState();
+}
+
+class _RegistrationQrPageState extends State<RegistrationQrPage> {
+  List<Map<String, dynamic>> locations = [];
+  String locationId = '';
+  var locationName = '';
+  var url = '';
+  Uint8List? qr;
+  var error = '';
+  var loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final fixed = _siteId(widget.site);
+    if (fixed != null) {
+      locationId = fixed;
+      locationName = '${widget.site?['name'] ?? ''}';
+      _loadInvite();
+    } else {
+      _loadLocations();
+    }
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final data = await widget.api.send('/locations');
+      final list = _locationRows(data);
+      if (!mounted) return;
+      setState(() {
+        locations = list;
+        error = list.isEmpty ? 'No locations are open for registration.' : '';
+        loading = list.isNotEmpty;
+      });
+      if (list.length == 1) {
+        locationId = '${list.first['id']}';
+        locationName = '${list.first['name']}';
+        await _loadInvite();
+      } else if (mounted) {
+        setState(() => loading = false);
+      }
+    } catch (err) {
+      if (mounted) {
+        setState(() {
+          error = '$err';
+          loading = false;
+        });
+      }
+    }
+  }
+
+  Future<dynamic> _fetchInvite() async {
+    final api = widget.api.base.trim();
+    try {
+      final origin = api.replaceFirst(RegExp(r'/backend/?$'), '');
+      return await widget.api.send('/visitor-registrations/phone-invite', query: {
+        'origin': origin,
+        'locationId': locationId,
+      });
+    } catch (_) {
+      final parsed = Uri.tryParse(api);
+      final page = kIsWeb
+          ? Uri.base.origin
+          : parsed == null
+              ? ''
+              : parsed.replace(port: parsed.hasPort && parsed.port == 4000 ? 3000 : parsed.port).origin;
+      return widget.api.send('/public/register-link', query: {
+        'locationId': locationId,
+        'page': page,
+        'api': api,
+      });
+    }
+  }
+
+  Future<void> _loadInvite() async {
+    if (locationId.isEmpty) return;
+    setState(() {
+      loading = true;
+      error = '';
+    });
+    try {
+      final data = await _fetchInvite();
+      if (!mounted) return;
+      final image = data is Map ? '${data['qrDataUrl'] ?? ''}' : '';
+      final comma = image.indexOf(',');
+      Uint8List? bytes;
+      if (comma >= 0) {
+        try {
+          bytes = base64Decode(image.substring(comma + 1));
+        } catch (_) {
+          bytes = null;
+        }
+      }
+      final link = data is Map ? '${data['url'] ?? ''}' : '';
+      setState(() {
+        qr = bytes;
+        url = link;
+        locationName = data is Map && '${data['locationName'] ?? ''}'.isNotEmpty ? '${data['locationName']}' : locationName;
+        error = link.isEmpty ? 'The registration link is not configured.' : '';
+        loading = false;
+      });
+    } catch (err) {
+      if (mounted) {
+        setState(() {
+          error = '$err';
+          loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Registration QR', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: ink)),
+        const SizedBox(height: 8),
+        const Text('Scan this code from a phone on the same network.', style: TextStyle(color: muted, height: 1.35)),
+        if (locations.length > 1) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey(locationId),
+            initialValue: locationId.isEmpty ? null : locationId,
+            decoration: const InputDecoration(labelText: 'LOCATION'),
+            items: [for (final site in locations) DropdownMenuItem(value: '${site['id']}', child: Text('${site['name']}'))],
+            onChanged: (value) {
+              final id = value ?? '';
+              final site = locations.where((item) => '${item['id']}' == id).firstOrNull;
+              setState(() {
+                locationId = id;
+                locationName = '${site?['name'] ?? ''}';
+                qr = null;
+                url = '';
+              });
+              _loadInvite();
+            },
+          ),
+        ],
+        const SizedBox(height: 16),
+        if (loading) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+        if (!loading && qr != null)
+          DeskCard(
+            child: Column(
+              children: [
+                if (locationName.isNotEmpty) Text(locationName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ink)),
+                const SizedBox(height: 12),
+                Image.memory(qr!, width: 220, height: 220),
+                if (url.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(url, style: const TextStyle(color: muted)),
+                ],
+              ],
+            ),
+          ),
+        if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error, style: const TextStyle(color: Color(0xFFE5304A)))),
+      ],
+    );
+  }
+}
+
+String? _siteId(Map<String, dynamic>? site) {
+  final id = '${site?['id'] ?? ''}'.trim();
+  return id.isEmpty ? null : id;
+}
+
+List<Map<String, dynamic>> _locationRows(dynamic data) {
+  if (data is Map && data['locations'] is List) {
+    return (data['locations'] as List).whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+  }
+  return [];
 }
 
 class _VisitChevron extends StatefulWidget {
@@ -763,95 +905,12 @@ class _ReturningScreenState extends State<ReturningScreen> {
   }
 }
 
-class StartQr extends StatefulWidget {
-  const StartQr({super.key, required this.api, required this.location});
-  final VimanApi api;
-  final Map<String, dynamic> location;
-
-  @override
-  State<StartQr> createState() => _StartQrState();
-}
-
-class _StartQrState extends State<StartQr> {
-  var error = '';
-  Uint8List? qr;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (!kIsWeb) {
-      setState(() => error = 'Open the desk in the browser so a phone can scan this code.');
-      return;
-    }
-    try {
-      final data = await widget.api.send('/public/register-link', query: {
-        'locationId': '${widget.location['id']}',
-        'page': Uri.base.origin,
-        'api': widget.api.base.trim(),
-      });
-      if (data is! Map || !mounted) return;
-      final image = '${data['qrDataUrl'] ?? ''}';
-      setState(() {
-        qr = qrBytesOf({'qrDataUrl': image});
-        error = '${data['url'] ?? ''}'.isEmpty ? 'This computer has no network address a phone can open.' : '';
-      });
-    } catch (err) {
-      if (mounted) setState(() => error = '$err');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final copy = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Scan this code. The phone opens register or returning visitor.', style: TextStyle(color: muted, height: 1.35)),
-        if (qr == null && error.isEmpty) const Padding(padding: EdgeInsets.only(top: 12), child: CircularProgressIndicator()),
-        if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error, style: const TextStyle(color: Color(0xFFE5304A)))),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final stacked = constraints.maxWidth < 460;
-        final image = qr == null ? null : Image.memory(qr!, width: stacked ? 200 : 168, height: stacked ? 200 : 168);
-        if (stacked) {
-          return DeskCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (image != null) Center(child: image),
-                if (image != null) const SizedBox(height: 16),
-                copy,
-              ],
-            ),
-          );
-        }
-        return DeskCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (image != null) image,
-              if (image != null) const SizedBox(width: 16),
-              Expanded(child: copy),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key, required this.api, required this.staff, required this.location, this.prefill, this.onChangeServer, this.onMenu, this.onRegistered});
+  const RegisterScreen({super.key, required this.api, required this.staff, required this.location, this.prefill, this.onMenu, this.onRegistered});
   final VimanApi api;
   final bool staff;
   final Map<String, dynamic> location;
   final Map<String, dynamic>? prefill;
-  final VoidCallback? onChangeServer;
   final VoidCallback? onMenu;
   final void Function(List<Map<String, dynamic>> passes)? onRegistered;
 
@@ -1998,15 +2057,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   icon: const Icon(Icons.menu),
                   label: const Text('Menu'),
                 ),
-              if (widget.onChangeServer != null) ...[
-                const SizedBox(width: 8),
-                TextButton.icon(
-                  onPressed: widget.onChangeServer,
-                  style: TextButton.styleFrom(foregroundColor: pastelText, backgroundColor: const Color(0xC0FFFFFF)),
-                  icon: const Icon(Icons.dns_outlined),
-                  label: const Text('Server'),
-                ),
-              ],
               const SizedBox(width: 12),
             ],
           ),

@@ -15,6 +15,7 @@ export default function RegisterPage() {
   const [formError, setFormError] = useState('');
   const [bundle, setBundle] = useState<PassBundle | null>(null);
   const [fromQr, setFromQr] = useState(false);
+  const [booting, setBooting] = useState(true);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('location')?.toLowerCase() ?? '';
@@ -27,13 +28,15 @@ export default function RegisterPage() {
       .then((data) => {
         setLocations(data.locations);
         const match = data.locations.find((location) => location.code.toLowerCase() === code);
-        if (match) {
+        if (code && match) {
           setLocationId(match.id);
-          // QR already picked the site — skip the app/browser choice and open the form.
-          if (code) setMode('form');
+          setMode('form');
+          return;
         }
+        if (code && !match) setFormError('This registration link does not match a location.');
       })
-      .catch(() => setFormError('The registration form could not be loaded.'));
+      .catch(() => setFormError('The registration form could not be loaded.'))
+      .finally(() => setBooting(false));
   }, []);
 
   const locationCode = useMemo(() => {
@@ -54,6 +57,17 @@ export default function RegisterPage() {
   }
 
   const chosen = locations.find((location) => location.id === locationId);
+
+  if (booting) {
+    return (
+      <main className="visit-shell">
+        <div className="visit-card">
+          <Logo />
+          <p>Loading the form…</p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="visit-shell">
@@ -96,27 +110,19 @@ export default function RegisterPage() {
           </>
         ) : null}
         {mode === 'form' ? (
-          <>
-            {fromQr ? (
-              <p className="hint">
-                Prefer the app?{' '}
-                <button className="linkish" type="button" onClick={openApp}>
-                  Open VIMAN
-                </button>
-              </p>
-            ) : null}
-            <VisitorForm
-              heading="Register on this phone"
-              purposes={purposes}
-              locations={locations}
-              initial={{ locationId }}
-              onBack={() => setMode('choice')}
-              onPass={(next) => {
-                setBundle(next);
-                setMode('pass');
-              }}
-            />
-          </>
+          <VisitorForm
+            heading="Register your visit"
+            purposes={purposes}
+            locations={locations}
+            initial={{ locationId }}
+            lockLocation={fromQr}
+            hideBack={fromQr}
+            onBack={() => setMode('choice')}
+            onPass={(next) => {
+              setBundle(next);
+              setMode('pass');
+            }}
+          />
         ) : null}
         {mode === 'pass' && bundle ? (
           <>

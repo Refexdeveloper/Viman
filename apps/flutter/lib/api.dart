@@ -66,10 +66,12 @@ class VimanApi {
     final String base;
     if (deployedWeb) {
       base = pageOrigin();
+    } else if (defined.isNotEmpty) {
+      base = defined;
     } else if (saved.isNotEmpty) {
       base = saved;
     } else {
-      base = defined;
+      base = '';
     }
     return VimanApi(base, session: prefs.getString(sessionKey));
   }

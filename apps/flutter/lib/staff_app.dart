@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -46,6 +45,8 @@ IconData deskIcon(String label) {
       return Icons.space_dashboard_outlined;
     case 'Visitors':
       return Icons.badge_outlined;
+    case 'Registration QR':
+      return Icons.qr_code_2_outlined;
     case 'On site':
       return Icons.meeting_room_outlined;
     case 'Employees':
@@ -62,6 +63,51 @@ IconData deskIcon(String label) {
       return Icons.settings_outlined;
     default:
       return Icons.circle_outlined;
+  }
+}
+
+class _PhoneTabs extends StatelessWidget {
+  const _PhoneTabs({required this.items, required this.index, required this.onSelected});
+  final List<({String label, Widget page})> items;
+  final int index;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      elevation: 8,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            children: [
+              for (var i = 0; i < items.length; i++)
+                InkWell(
+                  onTap: () => onSelected(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(deskIcon(items[i].label), color: index == i ? teal : muted),
+                        const SizedBox(height: 4),
+                        Text(
+                          items[i].label,
+                          style: TextStyle(fontSize: 12, fontWeight: index == i ? FontWeight.w700 : FontWeight.w500, color: index == i ? teal : muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -119,7 +165,6 @@ class StaffSignIn extends StatefulWidget {
 }
 
 class _StaffSignInState extends State<StaffSignIn> {
-  late final base = TextEditingController(text: widget.api.base.isEmpty ? suggestedServer : widget.api.base);
   final email = TextEditingController();
   final password = TextEditingController();
   var error = '';
@@ -127,7 +172,6 @@ class _StaffSignInState extends State<StaffSignIn> {
 
   @override
   void dispose() {
-    base.dispose();
     email.dispose();
     password.dispose();
     super.dispose();
@@ -139,8 +183,13 @@ class _StaffSignInState extends State<StaffSignIn> {
       error = '';
     });
     try {
-      widget.api.base = deployedWeb ? pageOrigin() : base.text.trim();
-      if (!deployedWeb) await widget.api.rememberBase();
+      if (deployedWeb) {
+        widget.api.base = pageOrigin();
+      } else if (widget.api.base.trim().isEmpty) {
+        final defined = compileTimeApiBase();
+        if (defined == null) throw ApiException('The desk could not be reached.');
+        widget.api.base = defined;
+      }
       await widget.api.send('/auth/login', method: 'POST', body: {'email': email.text.trim(), 'password': password.text});
       final data = await widget.api.send('/auth/me');
       if (data is! Map || data['user'] is! Map) {
@@ -168,10 +217,6 @@ class _StaffSignInState extends State<StaffSignIn> {
               children: [
                 const RefexLogo(),
                 const SizedBox(height: 16),
-                if (!deployedWeb) ...[
-                  TextField(controller: base, decoration: labeledField('API ADDRESS', Icons.dns_outlined, hint: suggestedServer)),
-                  const SizedBox(height: 12),
-                ],
                 TextField(controller: email, decoration: labeledField('EMAIL', Icons.mail_outline), keyboardType: TextInputType.emailAddress),
                 const SizedBox(height: 12),
                 TextField(controller: password, decoration: labeledField('PASSWORD', Icons.lock_outline), obscureText: true),
@@ -290,6 +335,9 @@ class _StaffShellState extends State<StaffShell> {
     if (allows(me, 'visitors.view') || allows(me, 'visitors.create')) {
       items.add((label: 'Visitors', page: VisitorsPage(api: widget.api, site: widget.site)));
     }
+    if (allows(me, 'visitors.create')) {
+      items.add((label: 'Registration QR', page: RegistrationQrPage(api: widget.api, site: widget.site)));
+    }
     if (allows(me, 'visitors.checkin')) items.add((label: 'On site', page: OnSitePage(api: widget.api, site: widget.site)));
     if (allows(me, 'employees.view')) items.add((label: 'Employees', page: EmployeesPage(api: widget.api, site: widget.site)));
     if (allows(me, 'reports.view')) items.add((label: 'Reports', page: ReportsPage(api: widget.api, me: me, site: widget.site)));
@@ -332,6 +380,11 @@ class _StaffShellState extends State<StaffShell> {
                 ),
             ],
           ),
+        ),
+        bottomNavigationBar: _PhoneTabs(
+          items: items,
+          index: index,
+          onSelected: (value) => setState(() => index = value),
         ),
         body: body,
       );
@@ -1518,8 +1571,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
   List<Map<String, dynamic>> rows = [];
   final selected = <String>{};
   var error = '';
-  var invite = '';
-  var inviteUrl = '';
   var printing = false;
 
   @override
@@ -1543,24 +1594,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
       });
       final list = data is Map && data['registrations'] is List ? data['registrations'] as List : const [];
       setState(() => rows = list.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList());
-    } catch (err) {
-      setState(() => error = '$err');
-    }
-  }
-
-  Future<void> showInvite() async {
-    try {
-      final origin = widget.api.base.trim().replaceFirst(RegExp(r'/backend/?$'), '');
-      final data = await widget.api.send('/visitor-registrations/phone-invite', query: {
-        'origin': origin,
-        if (locationIdOf(widget.site) != null) 'locationId': locationIdOf(widget.site)!,
-      });
-      setState(() {
-        error = '';
-        invite = data is Map ? '${data['qrDataUrl'] ?? ''}' : '';
-        inviteUrl = data is Map ? '${data['url'] ?? ''}' : '';
-        if (invite.isEmpty) error = inviteUrl.isNotEmpty ? inviteUrl : 'The registration link is not configured.';
-      });
     } catch (err) {
       setState(() => error = '$err');
     }
@@ -1591,8 +1624,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final comma = invite.indexOf(',');
-    final bytes = comma >= 0 ? base64Decode(invite.substring(comma + 1)) : null;
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
@@ -1652,7 +1683,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   const Text('Open visits', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: ink)),
-                  OutlinedButton(onPressed: showInvite, child: const Text('Registration QR')),
                   OutlinedButton(
                     onPressed: waiting.isEmpty || printing
                         ? null
@@ -1672,20 +1702,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
                   ),
                 ],
               ),
-              if (bytes != null)
-                DeskCard(
-                  child: Column(
-                    children: [
-                      const Text('Phone registration', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: ink)),
-                      const SizedBox(height: 12),
-                      Image.memory(bytes, width: 180, height: 180),
-                      if (inviteUrl.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        SelectableText(inviteUrl, style: const TextStyle(color: muted)),
-                      ],
-                    ],
-                  ),
-                ),
               if (error.isNotEmpty) Text(error, style: const TextStyle(color: Color(0xFFE5304A))),
               const SizedBox(height: 16),
               if (!wide) ...[

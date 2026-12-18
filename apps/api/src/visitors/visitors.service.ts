@@ -11,7 +11,7 @@ import { decryptIdProof, isReplacementIdProof, maskIdProof, sealIdProofFields } 
 import { ID_PROOF_VIEW_KEY, isIdProofViewDecrypted } from '../common/id-proof-settings';
 import { maskMobile, normalizeMobile } from '../common/phone';
 import { canHost } from '../employees/map-employee';
-import { LocationsService } from '../locations/locations.service';
+import { keywordList, LocationsService } from '../locations/locations.service';
 import { MailService } from '../mail/mail.service';
 import { OtpService } from '../otp/otp.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -166,20 +166,37 @@ export class VisitorsService {
     return this.hosts(rawQuery, locationId);
   }
 
-  /** Active employees at one site who can host a visitor. */
+  /** Active employees at one site who can host a visitor. An empty search still returns the site's hosts. */
   async hosts(rawQuery: string, locationId: string) {
     const q = rawQuery.trim();
-    if (q.length < 2) return { hosts: [] };
-    const contains = { contains: q };
+    const location = await this.prisma.location.findUnique({ where: { id: locationId } });
+    const needles = [...keywordList(location?.matchKeywords), location?.name ?? '']
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 2);
+    const atSite = [
+      { locationId },
+      ...needles.map((needle) => ({ locationId: null, location: { contains: needle } })),
+    ];
+    const named =
+      q.length >= 2
+        ? [
+            { employeeCode: { contains: q } },
+            { firstName: { contains: q } },
+            { lastName: { contains: q } },
+            { departmentName: { contains: q } },
+          ]
+        : [];
     const rows = await this.prisma.employee.findMany({
       where: {
-        employmentStatus: '1',
-        dateOfExit: null,
-        locationId,
-        OR: [{ employeeCode: contains }, { firstName: contains }, { lastName: contains }, { departmentName: contains }],
+        AND: [
+          { employmentStatus: '1' },
+          { OR: [{ dateOfExit: null }, { dateOfExit: '' }] },
+          { OR: atSite },
+          ...(named.length ? [{ OR: named }] : []),
+        ],
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-      take: 20,
+      take: q.length >= 2 ? 20 : 40,
     });
     return {
       hosts: rows.filter((row) => canHost(row)).map((row) => ({
@@ -408,9 +425,9 @@ export class VisitorsService {
     const mobile = normalizeMobile(input.mobile);
     if (!mobile) throw new BadRequestException('Enter a valid mobile number.');
     const email = input.email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid work email.');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid work email.');
     const personalEmail = (input.personalEmail ?? '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)) {
+    if (personalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)) {
       throw new BadRequestException('Enter a valid personal email.');
     }
     const visitDate = parseVisitDate(input.visitDate);

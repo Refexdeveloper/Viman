@@ -97,7 +97,6 @@ class DeskLogin extends StatefulWidget {
 class _DeskLoginState extends State<DeskLogin> {
   final email = TextEditingController();
   final password = TextEditingController();
-  late final address = TextEditingController(text: widget.api.base);
   var error = '';
   var busy = false;
 
@@ -105,7 +104,6 @@ class _DeskLoginState extends State<DeskLogin> {
   void dispose() {
     email.dispose();
     password.dispose();
-    address.dispose();
     super.dispose();
   }
 
@@ -115,12 +113,12 @@ class _DeskLoginState extends State<DeskLogin> {
       error = '';
     });
     try {
-      if (!deployedWeb) {
-        final typed = address.text.trim();
-        final next = typed.isNotEmpty ? normalizeApiOrigin(typed) : compileTimeApiBase();
-        if (next == null) throw ApiException('Enter the API address.');
-        widget.api.base = next;
-        await widget.api.rememberBase();
+      if (deployedWeb) {
+        widget.api.base = pageOrigin();
+      } else if (widget.api.base.trim().isEmpty) {
+        final defined = compileTimeApiBase();
+        if (defined == null) throw ApiException('The desk could not be reached.');
+        widget.api.base = defined;
       }
       final body = {
         'email': email.text.trim(),
@@ -178,15 +176,6 @@ class _DeskLoginState extends State<DeskLogin> {
             const SizedBox(height: 8),
             const Text('A visitor account opens registration. Reception opens the dashboard. Admin sees every location.', style: TextStyle(color: muted, height: 1.35)),
             const SizedBox(height: 16),
-            if (!deployedWeb) ...[
-              TextField(
-                controller: address,
-                decoration: labeledField('API ADDRESS', Icons.dns_outlined, hint: suggestedServer),
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-              ),
-              const SizedBox(height: 12),
-            ],
             TextField(controller: email, decoration: labeledField('EMAIL', Icons.mail_outline), keyboardType: TextInputType.emailAddress),
             const SizedBox(height: 12),
             TextField(controller: password, decoration: labeledField('PASSWORD', Icons.lock_outline), obscureText: true, onSubmitted: (_) => busy ? null : submit()),

@@ -95,9 +95,8 @@ export class SaveRegistrationDto {
   @MaxLength(254, { message: 'Enter a valid work email.' })
   email: string;
 
-  /** Personal email. */
+  /** Personal email. Optional. A value, when present, must be an email address. */
   @IsString()
-  @MinLength(1, { message: 'Enter a valid personal email.' })
   @MaxLength(254, { message: 'Enter a valid personal email.' })
   personalEmail: string;
 

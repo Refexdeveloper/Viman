@@ -1015,7 +1015,8 @@ td a { font-weight: 700; text-decoration: none; }
   margin-top: 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: auto;
+  max-height: 240px;
   background: #fff;
 }
 .host-results button {
@@ -1528,6 +1529,7 @@ p.location-fixed { padding: 8px 0; }
 }
 
 .desk-visitors .visit-card + .visit-card { margin-top: 16px; }
+.invite-panel .choice-row { margin-top: 18px; }
 
 .desk-visitors .visit-card table { width: 100%; }
 

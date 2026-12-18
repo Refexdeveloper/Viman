@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useState } from 'react';
 import { Logo } from './brand';
+import { isVisitorDesk, StaffMe } from './staff';
 import { ApiError, api } from '../lib/api';
 
 /**
@@ -20,8 +21,8 @@ export function SignInForm({ locationCode, locationName }: { locationCode?: stri
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api('/auth/me')
-      .then(() => router.replace('/dashboard'))
+    api<StaffMe>('/auth/me')
+      .then((me) => router.replace(isVisitorDesk(me) ? '/visitors' : '/dashboard'))
       .catch(() => setReady(true));
   }, [router]);
 
@@ -43,7 +44,8 @@ export function SignInForm({ locationCode, locationName }: { locationCode?: stri
           ...(locationCode ? { locationCode } : {}),
         }),
       });
-      router.replace('/dashboard');
+      const me = await api<StaffMe>('/auth/me');
+      router.replace(isVisitorDesk(me) ? '/visitors' : '/dashboard');
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : 'Something went wrong.');
       setBusy(false);

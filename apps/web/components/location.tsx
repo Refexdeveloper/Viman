@@ -1,11 +1,11 @@
 'use client';
 
-import { LocationOption, useStaff } from './staff';
+import { canChooseLocation, LocationOption, useStaff } from './staff';
 
 /**
  * Location control for staff pages.
- * Someone assigned to a site sees that site, fixed. Someone with access to every
- * location gets a choice, and an empty value means all locations.
+ * A super administrator can choose a site. Reception and visitor accounts stay on the
+ * location stored on the account, or on the Towers / Bazullah role mapped to them.
  */
 export function LocationFilter({
   value,
@@ -23,8 +23,8 @@ export function LocationFilter({
   plain?: boolean;
 }) {
   const me = useStaff();
-  if (me.user.location) {
-    const fixed = <p className="location-fixed">{me.user.location.name}</p>;
+  if (!canChooseLocation(me) || me.user.location) {
+    const fixed = <p className="location-fixed">{me.user.location?.name ?? me.locationName}</p>;
     if (plain) return fixed;
     return (
       <div className="field">

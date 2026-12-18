@@ -76,6 +76,8 @@ export function VisitorForm({
   initial,
   storedPhoto = '',
   proof,
+  lockLocation = false,
+  hideBack = false,
   onBack,
   onPass,
 }: {
@@ -85,6 +87,9 @@ export function VisitorForm({
   initial?: Partial<VisitorDraft>;
   storedPhoto?: string;
   proof?: string;
+  /** The QR already chose the site. The visitor does not pick another one. */
+  lockLocation?: boolean;
+  hideBack?: boolean;
   onBack: () => void;
   onPass: (bundle: PassBundle) => void;
 }) {
@@ -139,7 +144,7 @@ export function VisitorForm({
 
   useEffect(() => {
     const query = hostQuery.trim();
-    if (!form.locationId || query.length < 2 || (form.hostEmployeeId && query === form.hostName)) {
+    if (!form.locationId || (form.hostEmployeeId && query === form.hostName)) {
       setHosts([]);
       return;
     }
@@ -153,7 +158,7 @@ export function VisitorForm({
           setHosts(data.hosts);
           setFieldErrors((current) => ({
             ...current,
-            host: data.hosts.length ? '' : 'No active host matches at this location.',
+            host: query.length >= 2 && data.hosts.length === 0 ? 'No active host matches at this location.' : '',
           }));
         })
         .catch((err: unknown) => {
@@ -173,7 +178,9 @@ export function VisitorForm({
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
     else if (!mobileVerified) next.mobile = 'Match the SMS code before saving.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid work email.';
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      next.email = 'Enter a valid work email.';
+    }
     if (form.personalEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.personalEmail.trim())) {
       next.personalEmail = 'Enter a valid personal email.';
     }
@@ -250,6 +257,11 @@ export function VisitorForm({
       <h1>{heading}</h1>
       {formError ? <p className="form-error">{formError}</p> : null}
       <div className="visit-grid">
+        {lockLocation ? (
+          <p className="location-fixed span-2">
+            {locations.find((location) => location.id === form.locationId)?.name ?? 'This location'}
+          </p>
+        ) : (
         <Block
           className="span-2"
           label="Location"
@@ -281,6 +293,7 @@ export function VisitorForm({
             })}
           </div>
         </Block>
+        )}
         <Field label="Visitor name" required error={fieldErrors.name}>
           <input
             value={form.name ?? ''}
@@ -308,11 +321,11 @@ export function VisitorForm({
             }}
           />
         </div>
-        <Field label="Work email" required error={fieldErrors.email}>
+        <Field label="Work email" error={fieldErrors.email} hint="Optional.">
           <input
             type="email"
             value={form.email ?? ''}
-            placeholder="name@company.com"
+            placeholder="Optional"
             onChange={(event) => setField('email', event.target.value)}
           />
         </Field>
@@ -396,7 +409,7 @@ export function VisitorForm({
             form.hostName
               ? `Selected ${form.hostName}.`
               : form.locationId
-                ? 'Search by name or employee code.'
+                ? 'Hosts at this location are listed. Type a name or code to narrow the list.'
                 : 'Choose a location before searching for a host.'
           }
         >
@@ -516,9 +529,11 @@ export function VisitorForm({
         </div>
       </div>
       <div className="actions visit-actions">
+        {hideBack ? null : (
         <button className="btn btn-secondary" type="button" onClick={onBack}>
           Back
         </button>
+        )}
         <button className="btn btn-primary" type="submit" disabled={saving || !privacyConsent || !mobileVerified}>
           {saving ? 'Saving…' : members.length ? `Save ${members.length + 1} registrations` : 'Save registration'}
         </button>

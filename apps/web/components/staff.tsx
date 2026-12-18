@@ -31,6 +31,20 @@ export function useStaff() {
   return value;
 }
 
+function roleNames(me: StaffMe) {
+  return me.user.role.split(',').map((part) => part.trim());
+}
+
+/** A visitor-desk login only registers visits. It does not get the staff menu. */
+export function isVisitorDesk(me: StaffMe) {
+  return roleNames(me).includes('Visitor');
+}
+
+/** Only a super administrator picks a location. Everyone else stays on the site mapped to their account or role. */
+export function canChooseLocation(me: StaffMe) {
+  return roleNames(me).includes('Super Administrator');
+}
+
 export function StaffFrame({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [me, setMe] = useState<StaffMe | null>(null);
@@ -62,10 +76,15 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const visitorDesk = isVisitorDesk(me);
 
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (visitorDesk && !pathname.startsWith('/visitors')) router.replace('/visitors');
+  }, [visitorDesk, pathname, router]);
 
   const items: { label: string; href?: string }[] = [{ label: 'Dashboard', href: '/dashboard' }];
   if (me.user.permissions.includes('visitors.view') || me.user.permissions.includes('visitors.create')) {
@@ -73,6 +92,7 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
   } else {
     items.push({ label: 'Visitors' });
   }
+  if (me.user.permissions.includes('visitors.create')) items.push({ label: 'Registration QR', href: '/qr' });
   if (me.user.permissions.includes('visitors.checkin')) items.push({ label: 'On site', href: '/on-site' });
   else items.push({ label: 'On site' });
   if (me.user.permissions.includes('employees.view')) items.push({ label: 'Employees', href: '/employees' });
@@ -94,13 +114,16 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
     router.replace(me.user.location ? `/${me.user.location.code.toLowerCase()}/sign-in` : '/sign-in');
   }
 
-  const pageName = items.find((item) => item.href && pathname.startsWith(item.href))?.label ?? 'Viman';
+  const pageName = visitorDesk
+    ? 'Registration'
+    : (items.find((item) => item.href && pathname.startsWith(item.href))?.label ?? 'Viman');
 
   return (
-    <div className="shell">
-      {menuOpen ? (
+    <div className={visitorDesk ? 'shell shell-kiosk' : 'shell'}>
+      {visitorDesk ? null : menuOpen ? (
         <button className="drawer-backdrop" type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
       ) : null}
+      {visitorDesk ? null : (
       <aside className={menuOpen ? 'rail open' : 'rail'}>
         <div className="rail-brand">
           <Logo />
@@ -125,11 +148,14 @@ function Shell({ me, children }: { me: StaffMe; children: React.ReactNode }) {
           )}
         </nav>
       </aside>
+      )}
       <div className="main">
         <header className="topbar">
+          {visitorDesk ? null : (
           <button className="menu-btn btn btn-secondary" type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
             Menu
           </button>
+          )}
           <div className="topbar-title">
             <span className="crumb">Viman</span>
             <strong>{pageName}</strong>
