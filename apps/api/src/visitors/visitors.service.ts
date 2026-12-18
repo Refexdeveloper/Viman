@@ -98,7 +98,7 @@ function readMembers(input: SaveRegistrationDto, lead: { mobile: string; company
       } catch {
         throw new BadRequestException(`${label}: the photograph could not be read.`);
       }
-      photoGeo = readPhotoGeo(entry.photoLatitude, entry.photoLongitude, label);
+      photoGeo = optionalPhotoGeo(entry.photoLatitude, entry.photoLongitude, label);
     }
     return {
       name,
@@ -130,18 +130,11 @@ export class VisitorsService {
   async list(rawPage: number, actor: AuthUser, requestedLocation?: string, board = false) {
     const page = rawPage > 0 ? rawPage : 1;
     const locationId = await this.locations.scope(actor, requestedLocation);
-    const today = new Date();
-    const startOfToday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const { start, end } = activeDayRange();
     const where: Prisma.VisitorRegistrationWhereInput = board
       ? {
           ...(locationId ? { locationId } : {}),
-          OR: [
-            { status: { in: [RegistrationStatus.OPEN, RegistrationStatus.CHECKED_IN] } },
-            {
-              status: RegistrationStatus.CHECKED_OUT,
-              OR: [{ checkedOutAt: { gte: startOfToday } }, { visitDate: { gte: startOfToday } }],
-            },
-          ],
+          visitDate: { gte: start, lt: end },
         }
       : {
           status: RegistrationStatus.OPEN,
@@ -301,11 +294,18 @@ export class VisitorsService {
     });
     const visitors = await Promise.all(
       rows.map(async (visitor) => {
-        const photoRow = await this.prisma.visitorRegistration.findFirst({
-          where: { visitorId: visitor.id, photoFile: { not: null } },
-          orderBy: { updatedAt: 'desc' },
-          select: { id: true, photoFile: true },
+        const latest = await this.prisma.visitorRegistration.findFirst({
+          where: { visitorId: visitor.id },
+          orderBy: [{ visitDate: 'desc' }, { createdAt: 'desc' }],
+          include: { host: true },
         });
+        const photoRow = latest?.photoFile
+          ? { id: latest.id, photoFile: latest.photoFile }
+          : await this.prisma.visitorRegistration.findFirst({
+              where: { visitorId: visitor.id, photoFile: { not: null } },
+              orderBy: { updatedAt: 'desc' },
+              select: { id: true, photoFile: true },
+            });
         return {
           id: visitor.id,
           name: visitor.name,
@@ -315,6 +315,15 @@ export class VisitorsService {
           company: visitor.company,
           photoRegistrationId: photoRow?.id ?? null,
           photo: await photoDataUrl(photoRow?.photoFile),
+          purposeId: latest?.purposeId ?? '',
+          customPurpose: latest?.customPurpose ?? '',
+          hostEmployeeId: latest?.hostEmployeeId ?? '',
+          hostName: latest ? personName(latest.host.firstName, latest.host.lastName) : '',
+          department: latest?.department ?? '',
+          arrivalTime: latest?.arrivalTime ?? '',
+          idProofType: latest?.idProofType ?? '',
+          idProofNumber: latest ? decryptIdProof(latest.idProofNumber) : '',
+          idProofName: latest ? decryptIdProof(latest.idProofName) : '',
         };
       }),
     );
@@ -439,10 +448,17 @@ export class VisitorsService {
     if (!name) throw new BadRequestException('Enter the visitor name.');
     if (!company) throw new BadRequestException('Enter the company.');
     const remarks = (input.remarks ?? '').trim();
-    if (!remarks) throw new BadRequestException('Enter the remarks.');
     const acceptedProofs = new Set(['DRIVING_LICENCE', 'PAN_CARD', 'VOTER_ID']);
-    if (!input.idProofType || !acceptedProofs.has(input.idProofType)) {
-      throw new BadRequestException('Choose a Driving Licence, PAN Card, or Election Voter ID.');
+    const submittedId = (input.idProofNumber ?? '').trim();
+    const submittedProofName = (input.idProofName ?? '').trim();
+    const hasProof = Boolean(input.idProofType || submittedId || submittedProofName);
+    if (hasProof) {
+      if (!input.idProofType || !acceptedProofs.has(input.idProofType)) {
+        throw new BadRequestException('Choose a Driving Licence, PAN Card, or Election Voter ID.');
+      }
+      if (submittedId.length < 4 || submittedId.length > 30) throw new BadRequestException('Enter the ID proof number.');
+      if (/^\d{12}$/.test(submittedId.replace(/\D/g, ''))) throw new BadRequestException('Aadhaar is not accepted.');
+      if (!submittedProofName) throw new BadRequestException('Enter the name on the ID proof.');
     }
     const members = readMembers(input, { mobile, company });
 
@@ -459,13 +475,8 @@ export class VisitorsService {
     if (!department) throw new BadRequestException('Choose a host with a department.');
 
     const photo = input.photo?.trim() ? decodePhotoOrThrow(input.photo) : null;
-    const photoGeo = photo ? readPhotoGeo(input.photoLatitude, input.photoLongitude) : null;
-    const submittedId = (input.idProofNumber ?? '').trim();
+    const photoGeo = photo ? optionalPhotoGeo(input.photoLatitude, input.photoLongitude) : null;
     const replacingId = isReplacementIdProof(submittedId);
-    const submittedProofName = (input.idProofName ?? '').trim();
-    if (submittedId.length < 4 || submittedId.length > 30) throw new BadRequestException('Enter the ID proof number.');
-    if (/^\d{12}$/.test(submittedId.replace(/\D/g, ''))) throw new BadRequestException('Aadhaar is not accepted.');
-    if (!submittedProofName) throw new BadRequestException('Enter the name on the ID proof.');
     const approvalOn = await this.approvalEnabled();
     const approvalUpdate = approvalOn ? { approvalState: ApprovalState.PENDING, decidedAt: null } : {};
 
@@ -630,7 +641,7 @@ export class VisitorsService {
         const fileName = await savePhoto(leadRow.id, photo);
         leadRow = await this.prisma.visitorRegistration.update({
           where: { id: leadRow.id },
-          data: photoUpdate(fileName, photoGeo!),
+          data: photoUpdate(fileName, photoGeo),
           include: registrationInclude,
         });
       } catch {
@@ -657,7 +668,7 @@ export class VisitorsService {
           const fileName = await savePhoto(row.id, other.photo);
           row = await this.prisma.visitorRegistration.update({
             where: { id: row.id },
-            data: photoUpdate(fileName, other.photoGeo!),
+            data: photoUpdate(fileName, other.photoGeo),
             include: registrationInclude,
           });
         } catch {
@@ -773,6 +784,18 @@ export class VisitorsService {
     });
     const [hours, approvalOn] = await Promise.all([this.validityHours(), this.approvalEnabled()]);
     return { visits: rows.map((row) => toVisit(row, hours, approvalOn)) };
+  }
+
+  /** The visitor ID already issued. Does not replace the printed pass. */
+  async viewPass(id: string, actor: AuthUser) {
+    const row = await this.prisma.visitorRegistration.findUnique({
+      where: { id },
+      include: registrationInclude,
+    });
+    if (!row || !this.locations.canSee(actor, row.locationId)) {
+      throw new NotFoundException('Registration was not found.');
+    }
+    return this.passFor(row, row.registrationNo);
   }
 
   async issuePass(id: string, actor: AuthUser | null, ip: string) {
@@ -1135,6 +1158,7 @@ function toRegistration(row: RegistrationRow, revealProof = false) {
     remarks: row.remarks,
     ...proof,
     hasPhoto: Boolean(row.photoFile),
+    hasSignature: Boolean(row.signatureFile),
     status: row.status,
     printed: row.tokenIssuedAt != null,
     ...(() => {
@@ -1147,12 +1171,22 @@ function toRegistration(row: RegistrationRow, revealProof = false) {
 }
 
 /** Prisma client may lag until `prisma generate` after adding photo lat/long columns. */
-function photoUpdate(fileName: string, geo: PhotoGeo): Prisma.VisitorRegistrationUpdateInput {
+function photoUpdate(fileName: string, geo: PhotoGeo | null): Prisma.VisitorRegistrationUpdateInput {
   return {
     photoFile: fileName,
-    photoLatitude: geo.latitude,
-    photoLongitude: geo.longitude,
+    photoLatitude: geo?.latitude ?? null,
+    photoLongitude: geo?.longitude ?? null,
   } as Prisma.VisitorRegistrationUpdateInput;
+}
+
+/** A phone on plain HTTP cannot read GPS. The photograph is still stored. */
+function optionalPhotoGeo(
+  latitude: number | undefined,
+  longitude: number | undefined,
+  label = 'Photograph',
+): PhotoGeo | null {
+  if (latitude == null && longitude == null) return null;
+  return readPhotoGeo(latitude, longitude, label);
 }
 
 function photoGeoFromRow(row: object): PhotoGeo | null {
@@ -1199,6 +1233,20 @@ async function photoDataUrl(fileName: string | null | undefined) {
   } catch {
     return '';
   }
+}
+
+/** Calendar day at the site. The reception board only includes visits for this day. */
+function activeDayRange() {
+  const label = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const start = new Date(`${label}T00:00:00.000Z`);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { start, end };
 }
 
 function parseVisitDate(value: string) {

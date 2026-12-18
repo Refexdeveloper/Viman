@@ -79,8 +79,6 @@ class _SignaturePadState extends State<SignaturePad> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('Digital signature *', style: TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        const Text('Sign with a finger or a mouse.', style: TextStyle(color: Color(0xFF64748B))),
         const SizedBox(height: 8),
         DecoratedBox(
           decoration: BoxDecoration(

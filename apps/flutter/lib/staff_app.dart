@@ -1613,6 +1613,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
       for (final row in open) {
         final data = await widget.api.send('/visitor-registrations/${row['id']}/pass', method: 'POST');
         if (data is Map) passes.add(await passWithPhoto(widget.api, data, '${row['id']}'));
+        await widget.api.send('/visitor-registrations/check-in', method: 'POST', body: {'registrationId': '${row['id']}'});
       }
       if (passes.isNotEmpty) await printVisitorPasses(passes);
       setState(() {
@@ -1666,7 +1667,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
           final lanes = [
             _visitLane(
               title: 'To print',
-              hint: 'Print the card, then check in',
+              hint: 'Print the card to move them on site',
               icon: Icons.print_outlined,
               c1: const Color(0xFF7EB0FF),
               c2: const Color(0xFF2F6FE4),

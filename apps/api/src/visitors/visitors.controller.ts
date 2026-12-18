@@ -117,6 +117,15 @@ export class VisitorsController {
     return this.visitors.checkOut(dto, actor, clientIp(req));
   }
 
+  @Get(':id/pass')
+  passView(@Param('id', registrationId) id: string, @CurrentUser() actor: AuthUser) {
+    const allowed = ['visitors.view', 'visitors.create', 'visitors.checkin'];
+    if (!allowed.some((key) => actor.permissions.has(key))) {
+      throw new ForbiddenException('You do not have access.');
+    }
+    return this.visitors.viewPass(id, actor);
+  }
+
   @Post(':id/pass')
   @Permissions('visitors.create')
   pass(@Param('id', registrationId) id: string, @CurrentUser() actor: AuthUser, @Req() req: Request) {

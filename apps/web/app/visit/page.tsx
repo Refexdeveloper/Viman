@@ -141,7 +141,6 @@ export default function VisitPage() {
               visitorCount: String(opened.visit.visitorCount),
               visitDate: opened.visit.visitDate,
               arrivalTime: opened.visit.arrivalTime,
-              remarks: opened.visit.remarks,
             }
           : { locationId }),
       }

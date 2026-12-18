@@ -18,6 +18,7 @@ import { FaceConsent } from '../../../components/face-consent';
 import { PhotoCapture } from '../../../components/photo-capture';
 import { PrivacyConsent } from '../../../components/privacy-consent';
 import { MobileVerify } from '../../../components/mobile-verify';
+import { IdProofFields, idProofErrors } from '../../../components/id-proof-fields';
 import { SignaturePad } from '../../../components/signature-pad';
 import { canChooseLocation, isReception, isVisitorDesk, LocationOption, useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
@@ -49,6 +50,7 @@ type Registration = {
   idProofNumber?: string;
   idProofName?: string;
   hasPhoto: boolean;
+  hasSignature?: boolean;
   status: string;
   printed: boolean;
   locationId: string;
@@ -88,6 +90,15 @@ type KnownVisitor = {
   company: string;
   photoRegistrationId: string | null;
   photo: string;
+  purposeId?: string;
+  customPurpose?: string;
+  hostEmployeeId?: string;
+  hostName?: string;
+  department?: string;
+  arrivalTime?: string;
+  idProofType?: string;
+  idProofNumber?: string;
+  idProofName?: string;
 };
 
 const EMPTY = {
@@ -109,16 +120,6 @@ const EMPTY = {
   idProofNumber: '',
   idProofName: '',
 };
-
-const ID_PROOF_OPTIONS = [
-  { value: 'DRIVING_LICENCE', label: 'Driving Licence', ocr: 'DRIVING LICENCE' },
-  { value: 'PAN_CARD', label: 'PAN Card', ocr: 'PAN' },
-  { value: 'VOTER_ID', label: 'Election Voter ID', ocr: 'VOTER ID' },
-] as const;
-
-function ocrTypeFor(proofType: string) {
-  return ID_PROOF_OPTIONS.find((item) => item.value === proofType)?.ocr ?? '';
-}
 
 export default function VisitorsPage() {
   const me = useStaff();
@@ -170,8 +171,6 @@ export default function VisitorsPage() {
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [printing, setPrinting] = useState(false);
   const [loading, setLoading] = useState(canView);
-  const [ocrBusy, setOcrBusy] = useState(false);
-  const [ocrFileLabel, setOcrFileLabel] = useState('');
   const [listError, setListError] = useState('');
 
   useEffect(() => {
@@ -375,13 +374,68 @@ export default function VisitorsPage() {
     setNotice(`Loaded ${suggestion.name}. This does not check them in. Check the visit details, then save.`);
   }
 
+  function fillReturning(visitor: KnownVisitor, how: string) {
+    const visitDate = todayInput();
+    setForm((current) => ({
+      ...current,
+      name: visitor.name ?? '',
+      mobile: visitor.mobile ?? current.mobile,
+      email: visitor.email || visitor.personalEmail || '',
+      personalEmail: '',
+      company: visitor.company ?? '',
+      purposeId: visitor.purposeId || current.purposeId,
+      customPurpose: visitor.customPurpose ?? '',
+      hostEmployeeId: visitor.hostEmployeeId ?? '',
+      hostName: visitor.hostName ?? '',
+      department: visitor.department ?? '',
+      visitDate,
+      arrivalTime: visitor.arrivalTime || nowTime(),
+      idProofType: visitor.idProofType || current.idProofType,
+      idProofNumber: visitor.idProofNumber ?? '',
+      idProofName: visitor.idProofName ?? '',
+    }));
+    setHostQuery(visitor.hostName ?? '');
+    setKeptPhoto(
+      visitor.photoRegistrationId
+        ? { id: visitor.photoRegistrationId, mobile: visitor.mobile, visitDate }
+        : null,
+    );
+    setNotice(`${visitor.name} matched by ${how}. Change anything that is different, then save.`);
+    setReturnReady(true);
+  }
+
+  async function matchByNumber() {
+    if (!isValidMobile(form.mobile)) {
+      setReturnNote('Enter the mobile number they used last time.');
+      return;
+    }
+    setReturnBusy(true);
+    setReturnNote('');
+    try {
+      const typed = normalizeMobile(form.mobile);
+      const listed = await api<{ visitors: KnownVisitor[] }>(
+        `/visitor-registrations/visitors?q=${encodeURIComponent(form.mobile.trim())}`,
+      );
+      const byMobile = listed.visitors.find((visitor) => normalizeMobile(visitor.mobile) === typed);
+      if (!byMobile) {
+        setReturnNote('No returning visitor uses this mobile number.');
+        return;
+      }
+      fillReturning(byMobile, 'mobile number');
+    } catch (err) {
+      setReturnNote(err instanceof ApiError ? err.message : 'The number could not be checked.');
+    } finally {
+      setReturnBusy(false);
+    }
+  }
+
   async function matchReturning() {
     if (!isValidMobile(form.mobile)) {
       setReturnNote('Enter the mobile number they used last time.');
       return;
     }
     if (!photo) {
-      setReturnNote('Take a photograph so the face can be matched.');
+      setReturnNote('Take a photograph, or choose one, so the face can be matched.');
       return;
     }
     if (!locationId) {
@@ -411,22 +465,8 @@ export default function VisitorsPage() {
         setReturnNote('The mobile number and the photograph do not match the same returning visitor.');
         return;
       }
-      setForm((current) => ({
-        ...current,
-        name: byMobile.name ?? '',
-        mobile: byMobile.mobile ?? current.mobile,
-        email: byMobile.email || byMobile.personalEmail || '',
-        personalEmail: '',
-        company: byMobile.company ?? '',
-      }));
-      setKeptPhoto(
-        byMobile.photoRegistrationId
-          ? { id: byMobile.photoRegistrationId, mobile: byMobile.mobile, visitDate: form.visitDate }
-          : null,
-      );
       setFaceConsent(true);
-      setNotice(`${byMobile.name} matched by mobile number and photograph. Check the visit, then save.`);
-      setReturnReady(true);
+      fillReturning(byMobile, 'mobile number and photograph');
     } catch (err) {
       setReturnNote(err instanceof ApiError ? err.message : 'The match could not be checked.');
     } finally {
@@ -477,6 +517,11 @@ export default function VisitorsPage() {
     else if (!mobileVerified) next.mobile = 'Verify the code before saving.';
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid mail id.';
     if (!form.company.trim()) next.company = 'Enter the company.';
+    Object.assign(next, idProofErrors({
+      idProofType: form.idProofType,
+      idProofNumber: form.idProofNumber ?? '',
+      idProofName: form.idProofName ?? '',
+    }));
     if (!locationId) next.locationId = 'Choose a location.';
     if (!form.purposeId) next.purposeId = 'Choose a purpose.';
     if (selectedPurpose?.isOther && form.customPurpose.trim().length < 2) next.customPurpose = 'Enter the purpose.';
@@ -508,31 +553,21 @@ export default function VisitorsPage() {
         members: membersPayload(members),
         visitDate: form.visitDate,
         arrivalTime: form.arrivalTime,
-        remarks: form.remarks.trim(),
+        remarks: '',
+        idProofType: form.idProofType,
+        idProofNumber: (form.idProofNumber ?? '').trim(),
+        idProofName: (form.idProofName ?? '').trim(),
         privacyConsent: true,
         faceMatchConsent: faceConsent,
         ...(signature ? { signature } : {}),
         ...(mobileVerified ? { mobileProof, otp: otpCode } : {}),
       };
-      const proofNumber = form.idProofNumber.trim();
-      const proofName = form.idProofName.trim();
-      if (proofNumber || proofName) {
-        if (form.idProofType) body.idProofType = form.idProofType;
-        if (proofNumber) body.idProofNumber = proofNumber;
-        if (proofName) body.idProofName = proofName;
-      }
       if (photo) {
-        if (photoGeo == null) {
-          setFieldErrors((current) => ({
-            ...current,
-            photo: 'Allow location so latitude and longitude can be stored with the photograph.',
-          }));
-          setSaving(false);
-          return;
-        }
         body.photo = photo;
-        body.photoLatitude = photoGeo.latitude;
-        body.photoLongitude = photoGeo.longitude;
+        if (photoGeo) {
+          body.photoLatitude = photoGeo.latitude;
+          body.photoLongitude = photoGeo.longitude;
+        }
       }
       const result = await api<SaveResult>('/visitor-registrations', {
         method: 'POST',
@@ -597,6 +632,19 @@ export default function VisitorsPage() {
     }
   }
 
+  async function openCard(row: Registration) {
+    setListError('');
+    try {
+      const next = await api<PassPreview>(`/visitor-registrations/${row.id}/pass`);
+      setPass(next);
+      setPassPhoto(next.photo || (row.hasPhoto ? `/backend/visitor-registrations/${row.id}/photo` : ''));
+      setSignature(row.hasSignature ? `/backend/visitor-registrations/${row.id}/signature` : '');
+      setMorePasses([]);
+    } catch (err) {
+      setListError(err instanceof ApiError ? err.message : 'The visitor ID could not be opened.');
+    }
+  }
+
   async function printBoard(chosen: Registration[]) {
     const open = chosen.filter((row) => (row.status || 'OPEN').toUpperCase() === 'OPEN');
     if (!open.length || printing) return;
@@ -616,6 +664,12 @@ export default function VisitorsPage() {
         setPass(first.pass);
         setPassPhoto(first.photoSrc ?? '');
         setMorePasses(rest);
+      }
+      for (const row of open) {
+        await api('/visitor-registrations/check-in', {
+          method: 'POST',
+          body: JSON.stringify({ registrationId: row.id }),
+        });
       }
       setPickedIds((current) => current.filter((id) => !open.some((row) => row.id === id)));
       await loadList(1);
@@ -639,61 +693,6 @@ export default function VisitorsPage() {
     }
   }
 
-  async function onOcrFile(file: File | null) {
-    setFieldErrors((current) => ({ ...current, ocr: '' }));
-    if (!file) {
-      setOcrFileLabel('');
-      return;
-    }
-    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) {
-      setFieldErrors((current) => ({ ...current, ocr: 'Upload a JPG, PNG, or PDF.' }));
-      setOcrFileLabel('');
-      return;
-    }
-    if (file.size > 8_000_000) {
-      setFieldErrors((current) => ({ ...current, ocr: 'The ID file is too large (max 8 MB).' }));
-      setOcrFileLabel('');
-      return;
-    }
-    setOcrFileLabel(file.name);
-    setOcrBusy(true);
-    setFormError('');
-    setNotice('');
-    try {
-      const image = await readFileAsDataUrl(file);
-      const documentType = ocrTypeFor(form.idProofType) || 'DRIVING LICENCE';
-      const result = await api<{
-        documentType: string;
-        idProofType: string;
-        idProofNumber: string;
-        name: string;
-        confidence: number | null;
-      }>('/visitor-registrations/ocr', {
-        method: 'POST',
-        body: JSON.stringify({
-          documentType,
-          image,
-        }),
-      });
-      setForm((current) => ({
-        ...current,
-        idProofType: result.idProofType || current.idProofType,
-        idProofNumber: result.idProofNumber || current.idProofNumber,
-        idProofName: result.name || current.idProofName,
-        name: current.name.trim() ? current.name : result.name || current.name,
-      }));
-      const conf =
-        typeof result.confidence === 'number' ? ` Confidence ${Math.round(result.confidence * 100)}%.` : '';
-      setNotice(
-        `OCR filled ID details from ${result.documentType}. Confirm number and name, then save.${conf}`,
-      );
-    } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'OCR failed.');
-    } finally {
-      setOcrBusy(false);
-    }
-  }
-
   if (!canView && !canCreate) return <p>You do not have access to this page.</p>;
 
   return (
@@ -704,7 +703,7 @@ export default function VisitorsPage() {
           <h1>{visitorDesk && entry === 'return' ? 'Returning visitor' : visitorDesk ? 'Registration' : 'Visitors'}</h1>
           <p className="lede">
             {reception
-              ? 'Print a card, check a visitor in, then check them out when they leave.'
+              ? 'Print a card to put a visitor on site, then check them out when they leave.'
               : visitorDesk
                 ? 'Show this code, or register a new or returning visitor on this screen.'
                 : 'Register a visitor for a host and a visit date.'}
@@ -773,7 +772,6 @@ export default function VisitorsPage() {
       {visitorDesk && entry === 'return' && !returnReady ? (
         <section className="visit-card visit-form">
           <h2>Returning visitor</h2>
-          <p className="hint">Enter the mobile number and take a photograph. Both have to match the same person.</p>
           {returnNote ? <p className="form-error">{returnNote}</p> : null}
           <PhoneField
             value={form.mobile ?? ''}
@@ -785,7 +783,6 @@ export default function VisitorsPage() {
           <PhotoCapture
             value={photo}
             geo={photoGeo}
-            hint="The photograph is compared with the face stored for this mobile number."
             onChange={(next, geo) => {
               setPhoto(next);
               setPhotoGeo(geo);
@@ -800,15 +797,17 @@ export default function VisitorsPage() {
             <button className="btn btn-secondary" type="button" onClick={() => setEntry('home')}>
               Cancel
             </button>
-            <button className="btn btn-primary" type="button" disabled={returnBusy} onClick={() => void matchReturning()}>
-              {returnBusy ? 'Matching…' : 'Match visitor'}
+            <button className="btn btn-primary" type="button" disabled={returnBusy} onClick={() => void matchByNumber()}>
+              {returnBusy ? 'Matching…' : 'Match by number'}
+            </button>
+            <button className="btn btn-secondary" type="button" disabled={returnBusy} onClick={() => void matchReturning()}>
+              Match by photograph
             </button>
           </div>
         </section>
       ) : null}
       {canCreate && !reception && (!visitorDesk || entry === 'new' || (entry === 'return' && returnReady)) ? (
         <form className="visit-card visit-form" onSubmit={onSubmit} noValidate>
-          <p className="visit-kicker">Visitor ID assigned when you save</p>
           <h2>{entry === 'return' ? 'Returning visitor' : entry === 'new' ? 'New visitor' : 'Register a visitor'}</h2>
           {formError ? <p className="form-error">{formError}</p> : null}
           {notice ? <p className="hint">{notice}</p> : null}
@@ -825,7 +824,6 @@ export default function VisitorsPage() {
                 onChange={(event) => setVisitorQuery(event.target.value)}
               />
             </div>
-            <p className="field-hint">Their saved details fill the form when you pick a match.</p>
           </div>
           {knownVisitors.length ? (
             <div className="host-results">
@@ -922,71 +920,25 @@ export default function VisitorsPage() {
             <input value={form.company ?? ''} placeholder="Company name" onChange={(event) => setField('company', event.target.value)} />
             {fieldErrors.company ? <span className="field-error">{fieldErrors.company}</span> : null}
           </label>
-          <div className="field span-2">
-            <span>ID proof</span>
-            <div className="option-row">
-              {ID_PROOF_OPTIONS.map((item) => {
-                const selected = (form.idProofType ?? 'DRIVING_LICENCE') === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    className={`option-card${selected ? ' is-selected' : ''}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setForm((current) => ({
-                        ...current,
-                        idProofType: item.value,
-                        idProofNumber: '',
-                        idProofName: '',
-                      }));
-                      setOcrFileLabel('');
-                      setFieldErrors((current) => ({ ...current, ocr: '' }));
-                    }}
-                  >
-                    <span className="option-icon option-letter" aria-hidden>
-                      {item.label.slice(0, 1)}
-                    </span>
-                    <span className="option-copy">
-                      <strong>{item.label}</strong>
-                      <small>{item.ocr}</small>
-                    </span>
-                    {selected ? <CheckMark /> : null}
-                  </button>
-                );
-              })}
-            </div>
-            <input
-              className="id-file"
-              type="file"
-              accept="image/jpeg,image/png,application/pdf"
-              disabled={ocrBusy}
-              onChange={(event) => {
-                const file = event.target.files?.[0] ?? null;
-                event.target.value = '';
-                void onOcrFile(file);
-              }}
-            />
-            {ocrBusy ? <p className="field-hint">Scanning with OCR…</p> : null}
-            {ocrFileLabel && !ocrBusy ? <p className="field-hint">Last file: {ocrFileLabel}</p> : null}
-            {fieldErrors.ocr ? <span className="field-error">{fieldErrors.ocr}</span> : null}
-          </div>
-          <label className="field">
-            <span>ID proof number</span>
-            <input
-              value={form.idProofNumber ?? ''}
-              onChange={(event) => setField('idProofNumber', event.target.value)}
-              placeholder="Confirm after OCR"
-            />
-          </label>
-          <label className="field">
-            <span>Name on ID proof</span>
-            <input
-              value={form.idProofName ?? ''}
-              onChange={(event) => setField('idProofName', event.target.value)}
-              placeholder="Confirm after OCR"
-            />
-          </label>
+          <IdProofFields
+            value={{
+              idProofType: form.idProofType,
+              idProofNumber: form.idProofNumber ?? '',
+              idProofName: form.idProofName ?? '',
+            }}
+            errors={fieldErrors}
+            endpoint="/visitor-registrations/ocr"
+            onChange={(next) => {
+              setForm((current) => ({ ...current, ...next }));
+              setFieldErrors((current) => ({ ...current, idProofNumber: '', idProofName: '' }));
+            }}
+            onExtracted={(result) => {
+              if (result.visitorName) {
+                setForm((current) => ({ ...current, name: current.name.trim() ? current.name : result.visitorName }));
+              }
+              setNotice(result.notice);
+            }}
+          />
           <div className="span-2">
           <PhotoCapture
             value={photo}
@@ -1106,7 +1058,6 @@ export default function VisitorsPage() {
               </div>
             ) : null}
             </div>
-            {form.hostName ? <p className="hint">Selected: {form.hostName}. {form.department}</p> : null}
             {fieldErrors.host ? <span className="field-error">{fieldErrors.host}</span> : null}
           </div>
           <label className="field">
@@ -1130,14 +1081,6 @@ export default function VisitorsPage() {
               onChange={(event) => setField('arrivalTime', event.target.value)}
             />
             {fieldErrors.arrivalTime ? <span className="field-error">{fieldErrors.arrivalTime}</span> : null}
-          </label>
-          <label className="field span-2">
-            <span>Remarks</span>
-            <textarea
-              value={form.remarks ?? ''}
-              placeholder="Any special instructions for reception"
-              onChange={(event) => setField('remarks', event.target.value)}
-            />
           </label>
           <div className="span-2">
           <SignaturePad
@@ -1202,6 +1145,7 @@ export default function VisitorsPage() {
           onToggleAll={(ids, on) =>
             setPickedIds((current) => (on ? Array.from(new Set([...current, ...ids])) : current.filter((id) => !ids.includes(id))))
           }
+          onOpen={(row) => void openCard(row)}
           onPrint={(chosen) => void printBoard(chosen)}
           onMove={(action, row) => void moveVisit(action, row)}
         />
@@ -1250,6 +1194,7 @@ function ReceptionBoard({
   canCheck,
   onToggle,
   onToggleAll,
+  onOpen,
   onPrint,
   onMove,
 }: {
@@ -1260,6 +1205,7 @@ function ReceptionBoard({
   canCheck: boolean;
   onToggle: (id: string, on: boolean) => void;
   onToggleAll: (ids: string[], on: boolean) => void;
+  onOpen: (row: Registration) => void;
   onPrint: (rows: Registration[]) => void;
   onMove: (action: 'check-in' | 'check-out', row: Registration) => void;
 }) {
@@ -1269,7 +1215,7 @@ function ReceptionBoard({
   const waitingIds = waiting.map((row) => row.id);
   const allWaiting = waitingIds.length > 0 && waitingIds.every((id) => pickedIds.includes(id));
   const lanes = [
-    { key: 'print', title: 'To print', hint: 'Print the card, then check in', tone: 'blue', count: waiting.length, rows: waiting },
+    { key: 'print', title: 'To print', hint: 'Print the card to move them on site', tone: 'blue', count: waiting.length, rows: waiting },
     { key: 'site', title: 'On site', hint: 'Card printed, still inside', tone: 'green', count: onSite.length, rows: onSite },
     { key: 'out', title: 'Checked out', hint: 'Left the site', tone: 'red', count: left.length, rows: left },
   ] as const;
@@ -1312,7 +1258,7 @@ function ReceptionBoard({
                 const detail = [purpose, row.hostName, row.visitDate, row.locationName].filter(Boolean).join(' · ');
                 const status = (row.status || 'OPEN').toUpperCase();
                 return (
-                  <li key={row.id}>
+                  <li key={row.id} className="desk-open" onClick={() => onOpen(row)}>
                     <div className="desk-person">
                       {status === 'OPEN' && canCreate ? (
                         <input
@@ -1320,6 +1266,7 @@ function ReceptionBoard({
                           checked={pickedIds.includes(row.id)}
                           disabled={printing}
                           aria-label={`Select ${row.name}`}
+                          onClick={(event) => event.stopPropagation()}
                           onChange={(event) => onToggle(row.id, event.target.checked)}
                         />
                       ) : null}
@@ -1338,7 +1285,7 @@ function ReceptionBoard({
                       <em>{status === 'CHECKED_OUT' ? 'Checked out' : status === 'CHECKED_IN' ? 'On site' : row.printed ? 'Check in' : 'To print'}</em>
                     </div>
                     {status === 'OPEN' || status === 'CHECKED_IN' ? (
-                      <div className="desk-actions">
+                      <div className="desk-actions" onClick={(event) => event.stopPropagation()}>
                         {status === 'OPEN' && canCreate ? (
                           <button className="linkish" type="button" disabled={printing} onClick={() => onPrint([row])}>
                             Print
@@ -1464,11 +1411,14 @@ function CheckMark() {
   );
 }
 
-function readFileAsDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('The file could not be read.'));
-    reader.readAsDataURL(file);
-  });
+function todayInput() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const date = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${date}`;
+}
+
+function nowTime() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }

@@ -12,7 +12,7 @@ export function PhotoCapture({
   onChange,
   onClear,
   label = 'Photograph',
-  hint = 'A photograph is required. Location is captured with the photo.',
+  hint = '',
   required = false,
 }: {
   value: string;
@@ -47,10 +47,14 @@ export function PhotoCapture({
     };
   }, [stream]);
 
+  function cameraAvailable() {
+    return window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+  }
+
   async function start() {
     setCameraError('');
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('This browser cannot use the camera.');
+    if (!cameraAvailable()) {
+      setCameraError('This browser cannot open the camera.');
       return;
     }
     try {
@@ -121,13 +125,8 @@ export function PhotoCapture({
           <img src={preview} alt="Visitor photograph" />
         </div>
       ) : (
-        <p className="hint">{hint}</p>
+        hint ? <p className="hint">{hint}</p> : null
       )}
-      {geo && value ? (
-        <p className="hint mono">
-          Photo location: {geo.latitude.toFixed(5)}, {geo.longitude.toFixed(5)}
-        </p>
-      ) : null}
       <div className="actions" style={{ marginTop: 8 }}>
         {stream ? (
           <>

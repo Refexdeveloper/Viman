@@ -115,9 +115,6 @@ export function GroupMembers({
   return (
     <fieldset className="group-members">
       <legend>Other visitors in the group</legend>
-      <p className="hint">
-        Each person gets their own registration and visitor ID. The visitor above is the group contact.
-      </p>
       {errors.members ? <p className="form-error">{errors.members}</p> : null}
       {members.map((member, index) => (
         <div className="group-member" key={index}>

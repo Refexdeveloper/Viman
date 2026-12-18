@@ -7,7 +7,7 @@ import { PassBundle, Purpose, SiteOption, VisitorForm } from '../../components/v
 import { api } from '../../lib/api';
 
 export default function RegisterPage() {
-  const [mode, setMode] = useState<'choice' | 'form' | 'pass'>('choice');
+  const [mode, setMode] = useState<'choice' | 'form' | 'pass' | 'done'>('choice');
   const [appHint, setAppHint] = useState('');
   const [purposes, setPurposes] = useState<Purpose[]>([]);
   const [locations, setLocations] = useState<SiteOption[]>([]);
@@ -144,9 +144,22 @@ export default function RegisterPage() {
             onBack={() => setMode('choice')}
             onPass={(next) => {
               setBundle(next);
-              setMode('pass');
+              setMode(fromQr ? 'done' : 'pass');
             }}
           />
+        ) : null}
+        {mode === 'done' && bundle ? (
+          <div className="dialog-back">
+            <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="saved-title">
+              <h2 id="saved-title">Registration saved</h2>
+              <p>Visitor ID {bundle.pass.registrationNo}. You can close this page.</p>
+              <div className="actions">
+                <button className="btn btn-primary" type="button" onClick={() => window.close()}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
         ) : null}
         {mode === 'pass' && bundle ? (
           <>

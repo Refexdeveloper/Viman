@@ -25,6 +25,7 @@ type TempFile = { path: string; type: string; expires: number };
 /**
  * Calls Unfyd ExtractData for visitor ID proofs.
  * Unfyd fetches the image from UNFYD_PUBLIC_BASE_URL, the public https API origin.
+ * Restart the API after that origin changes.
  * A laptop can use ngrok or Cloudflare to that origin. The temp file stays for 15 minutes.
  */
 @Injectable()

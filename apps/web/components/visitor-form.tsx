@@ -19,6 +19,7 @@ import { FaceConsent } from './face-consent';
 import { PhotoCapture } from './photo-capture';
 import { SignaturePad } from './signature-pad';
 import { PrivacyConsent } from './privacy-consent';
+import { IdProofFields, IdProofValue, idProofErrors } from './id-proof-fields';
 
 export type Purpose = { id: string; name: string; isOther: boolean };
 export type SiteOption = { id: string; code: string; name: string };
@@ -47,7 +48,6 @@ export type VisitorDraft = {
   visitorCount: string;
   visitDate: string;
   arrivalTime: string;
-  remarks: string;
 };
 
 export function emptyDraft(): VisitorDraft {
@@ -66,7 +66,6 @@ export function emptyDraft(): VisitorDraft {
     visitorCount: '1',
     visitDate: todayInput(),
     arrivalTime: nowTime(),
-    remarks: '',
   };
 }
 
@@ -98,6 +97,11 @@ export function VisitorForm({
   const [members, setMembers] = useState<MemberDraft[]>(() =>
     resizeMembers([], initial?.visitorCount ?? '1'),
   );
+  const [idProof, setIdProof] = useState<IdProofValue>({
+    idProofType: 'DRIVING_LICENCE',
+    idProofNumber: '',
+    idProofName: '',
+  });
   const [photo, setPhoto] = useState('');
   const [signature, setSignature] = useState('');
   const [photoGeo, setPhotoGeo] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -184,6 +188,7 @@ export function VisitorForm({
       next.email = 'Enter a valid mail id.';
     }
     if (!form.company.trim()) next.company = 'Enter the company.';
+    Object.assign(next, idProofErrors(idProof));
     if (!form.locationId) next.locationId = 'Choose a location.';
     if (!form.purposeId) next.purposeId = 'Choose a purpose.';
     if (selectedPurpose?.isOther && form.customPurpose.trim().length < 2) next.customPurpose = 'Enter the purpose.';
@@ -192,9 +197,6 @@ export function VisitorForm({
     if (!form.arrivalTime) next.arrivalTime = 'Enter the arrival time.';
     if (!form.visitorCount || Number(form.visitorCount) < 1) next.visitorCount = 'Enter the number of visitors.';
     if (!photo && !keptPhoto) next.photo = 'Take a photograph.';
-    if (photo && photoGeo == null) {
-      next.photo = 'Allow location so latitude and longitude can be stored with the photograph.';
-    }
     if (!signature) next.signature = 'Sign in the signature box.';
     if (!privacyConsent) next.privacyConsent = 'Agree to the Privacy Notice & Terms and Conditions.';
     Object.assign(next, validateMembers(members, form.mobile));
@@ -220,12 +222,20 @@ export function VisitorForm({
           members: membersPayload(members),
           visitDate: form.visitDate,
           arrivalTime: form.arrivalTime,
-          remarks: form.remarks.trim(),
+          remarks: '',
+          idProofType: idProof.idProofType,
+          idProofNumber: idProof.idProofNumber.trim(),
+          idProofName: idProof.idProofName.trim(),
           privacyConsent: true,
           faceMatchConsent: faceConsent,
           ...(signature ? { signature } : {}),
-          ...(photo && photoGeo
-            ? { photo, photoLatitude: photoGeo.latitude, photoLongitude: photoGeo.longitude }
+          ...(photo
+            ? {
+                photo,
+                ...(photoGeo
+                  ? { photoLatitude: photoGeo.latitude, photoLongitude: photoGeo.longitude }
+                  : {}),
+              }
             : {}),
           ...(proof ? { proof } : {}),
           ...(mobileVerified ? { mobileProof, otp: otpCode } : {}),
@@ -251,7 +261,6 @@ export function VisitorForm({
 
   return (
     <form className="visit-form" onSubmit={onSubmit} noValidate>
-      <p className="visit-kicker">Visitor ID assigned when you submit</p>
       <h1>{heading}</h1>
       {formError ? <p className="form-error">{formError}</p> : null}
       <div className="visit-grid">
@@ -265,7 +274,6 @@ export function VisitorForm({
           label="Location"
           required
           error={fieldErrors.locationId}
-          hint={locations.length ? 'The site you are visiting.' : 'Locations are still loading.'}
         >
           <div className="option-row">
             {locations.map((location) => {
@@ -313,7 +321,7 @@ export function VisitorForm({
             }}
           />
         </div>
-        <Field label="Mail ID" error={fieldErrors.email} hint="Optional. Required when the mobile number is outside India.">
+        <Field label="Mail ID" error={fieldErrors.email}>
           <input
             type="email"
             value={form.email ?? ''}
@@ -347,6 +355,18 @@ export function VisitorForm({
             onChange={(event) => setField('company', event.target.value)}
           />
         </Field>
+        <IdProofFields
+          value={idProof}
+          errors={fieldErrors}
+          endpoint="/public/ocr"
+          onChange={(next) => {
+            setIdProof(next);
+            setFieldErrors((current) => ({ ...current, idProofNumber: '', idProofName: '' }));
+          }}
+          onExtracted={(result) => {
+            if (result.visitorName && !form.name.trim()) setField('name', result.visitorName);
+          }}
+        />
         <div className="span-2">
           <PhotoCapture
             required
@@ -392,13 +412,6 @@ export function VisitorForm({
           label="Host"
           required
           error={fieldErrors.host}
-          hint={
-            form.hostName
-              ? `Selected ${form.hostName}.`
-              : form.locationId
-                ? 'Type a name. Matching hosts are listed.'
-                : 'Choose a location before searching for a host.'
-          }
         >
           <div className="search-input">
             <SearchIcon />
@@ -446,7 +459,7 @@ export function VisitorForm({
             ) : null}
           </div>
         </Block>
-        <Field label="Department" hint="Filled from the host you choose.">
+        <Field label="Department">
           <input value={form.department ?? ''} readOnly placeholder="Chosen with the host" />
         </Field>
         <Field label="Visit date" required error={fieldErrors.visitDate}>
@@ -461,13 +474,6 @@ export function VisitorForm({
             type="time"
             value={form.arrivalTime ?? ''}
             onChange={(event) => setField('arrivalTime', event.target.value)}
-          />
-        </Field>
-        <Field className="span-2" label="Remarks" hint="Anything reception or your host should know.">
-          <textarea
-            value={form.remarks ?? ''}
-            placeholder="Any special instructions for reception"
-            onChange={(event) => setField('remarks', event.target.value)}
           />
         </Field>
         {members.length ? (

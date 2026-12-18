@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   Equals,
@@ -17,6 +17,14 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+
+/** A phone GPS reading has more than 8 decimal places. Keep six and drop a missing reading. */
+function roundGeo(value: unknown): number | undefined {
+  if (value == null || value === '') return undefined;
+  const number = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(number)) return undefined;
+  return Math.round(number * 1e6) / 1e6;
+}
 
 export const ID_PROOF_TYPES = ['PAN_CARD', 'DRIVING_LICENCE', 'AADHAAR_CARD', 'PASSPORT', 'VOTER_ID', 'OTHER'] as const;
 
@@ -54,16 +62,16 @@ export class GroupMemberDto {
 
   /** WGS84 latitude captured with this member's photograph. */
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 8 }, { message: 'Photograph location is invalid.' })
+  @Transform(({ value }) => roundGeo(value))
+  @IsNumber({}, { message: 'Photograph location is invalid.' })
   @Min(-90, { message: 'Photograph location is invalid.' })
   @Max(90, { message: 'Photograph location is invalid.' })
   photoLatitude?: number;
 
   /** WGS84 longitude captured with this member's photograph. */
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 8 }, { message: 'Photograph location is invalid.' })
+  @Transform(({ value }) => roundGeo(value))
+  @IsNumber({}, { message: 'Photograph location is invalid.' })
   @Min(-180, { message: 'Photograph location is invalid.' })
   @Max(180, { message: 'Photograph location is invalid.' })
   photoLongitude?: number;
@@ -142,42 +150,44 @@ export class SaveRegistrationDto {
   @MaxLength(5, { message: 'Enter the arrival time.' })
   arrivalTime: string;
 
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Enter the remarks.' })
   @MaxLength(500, { message: 'Remarks are too long.' })
-  remarks: string;
+  remarks?: string;
 
+  /** Optional on the phone form. When any of these is sent, all three are checked. */
+  @IsOptional()
   @IsIn(['PAN_CARD', 'DRIVING_LICENCE', 'VOTER_ID'], { message: 'Choose a Driving Licence, PAN Card, or Election Voter ID.' })
-  idProofType: (typeof ID_PROOF_TYPES)[number];
+  idProofType?: (typeof ID_PROOF_TYPES)[number];
 
+  @IsOptional()
   @IsString()
-  @MinLength(4, { message: 'Enter the ID proof number.' })
   @MaxLength(30, { message: 'Enter the ID proof number.' })
-  idProofNumber: string;
+  idProofNumber?: string;
 
   /** Name as printed on the ID (stored encrypted separately from visitor.name). */
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Enter the name on the ID proof.' })
   @MaxLength(120, { message: 'Enter the name on the ID proof.' })
-  idProofName: string;
+  idProofName?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(2_200_000, { message: 'The photograph is too large.' })
   photo?: string;
 
-  /** WGS84 latitude captured with the visitor photograph. Required when a new photo is sent. */
+  /** WGS84 latitude captured with the visitor photograph. Omitted when the phone cannot read location. */
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 8 }, { message: 'Photograph location is invalid.' })
+  @Transform(({ value }) => roundGeo(value))
+  @IsNumber({}, { message: 'Photograph location is invalid.' })
   @Min(-90, { message: 'Photograph location is invalid.' })
   @Max(90, { message: 'Photograph location is invalid.' })
   photoLatitude?: number;
 
-  /** WGS84 longitude captured with the visitor photograph. Required when a new photo is sent. */
+  /** WGS84 longitude captured with the visitor photograph. Omitted when the phone cannot read location. */
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 8 }, { message: 'Photograph location is invalid.' })
+  @Transform(({ value }) => roundGeo(value))
+  @IsNumber({}, { message: 'Photograph location is invalid.' })
   @Min(-180, { message: 'Photograph location is invalid.' })
   @Max(180, { message: 'Photograph location is invalid.' })
   photoLongitude?: number;

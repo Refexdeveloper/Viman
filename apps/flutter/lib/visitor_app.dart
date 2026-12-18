@@ -925,7 +925,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final company = TextEditingController();
   final hostQuery = TextEditingController();
   final customPurpose = TextEditingController();
-  final remarks = TextEditingController();
   final proofNumber = TextEditingController();
   final proofName = TextEditingController();
   final otp = TextEditingController();
@@ -982,7 +981,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (visit != null && '${visit['locationId'] ?? ''}' == locationId) {
         if (visit['purposeId'] != null) purposeId = '${visit['purposeId']}';
         customPurpose.text = '${visit['customPurpose'] ?? ''}';
-        remarks.text = '${visit['remarks'] ?? ''}';
         if (visit['hostEmployeeId'] != null) hostId = '${visit['hostEmployeeId']}';
         hostQuery.text = '${visit['hostName'] ?? ''}';
       }
@@ -990,7 +988,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     otp.addListener(_dropCodeProof);
     mobile.addListener(_dropMobileProof);
     email.addListener(_dropEmailProof);
-    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, proofNumber, proofName, otp]) {
       field.addListener(_onFormChanged);
     }
     _load();
@@ -1075,10 +1073,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     otp.removeListener(_dropCodeProof);
     mobile.removeListener(_dropMobileProof);
     email.removeListener(_dropEmailProof);
-    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, proofNumber, proofName, otp]) {
       field.removeListener(_onFormChanged);
     }
-    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, proofNumber, proofName, otp]) {
       field.dispose();
     }
     for (final member in members) {
@@ -1416,7 +1414,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final selectedPurpose = purposes.where((item) => item['id'] == purposeId).firstOrNull;
     if (selectedPurpose?['isOther'] == true && customPurpose.text.trim().length < 2) return 'Enter the purpose.';
     if (hostId == null || hostId!.isEmpty) return 'Choose a host.';
-    if (remarks.text.trim().isEmpty) return 'Enter the remarks.';
     if (signature == null || signature!.isEmpty) return 'Sign in the signature box.';
     if (!privacy) return 'Agree to the Privacy Notice & Terms and Conditions.';
     for (var i = 0; i < members.length; i++) {
@@ -1482,7 +1479,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ],
       'visitDate': date,
       'arrivalTime': time,
-      'remarks': remarks.text.trim(),
+      'remarks': '',
       'photo': photoData,
       'photoLatitude': latitude,
       'photoLongitude': longitude,
@@ -1560,7 +1557,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   double get _progress {
     final checks = [
       _nameOk, _mobileOk, _mailOk, _companyOk, _photoOk, _idPhotoOk, _proofNumberOk, _proofNameOk,
-      (purposeId ?? '').isNotEmpty, (hostId ?? '').isNotEmpty, remarks.text.trim().isNotEmpty, (signature ?? '').isNotEmpty, privacy,
+      (purposeId ?? '').isNotEmpty, (hostId ?? '').isNotEmpty, (signature ?? '').isNotEmpty, privacy,
     ];
     return checks.where((ok) => ok).length / checks.length;
   }
@@ -1939,8 +1936,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
         ],
       ),
-      const SizedBox(height: 12),
-      TextField(controller: remarks, decoration: regField('Remarks', Icons.notes_outlined), maxLines: 3),
       const SizedBox(height: 12),
       SignaturePad(onChanged: (value) => setState(() => signature = value)),
           ],

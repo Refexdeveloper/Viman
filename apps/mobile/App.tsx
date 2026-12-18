@@ -653,7 +653,7 @@ function RegisterScreen({
           })),
           visitDate: form.visitDate,
           arrivalTime: form.arrivalTime,
-          remarks: form.remarks.trim(),
+          remarks: '',
           photo,
           photoLatitude: photoGeo!.latitude,
           photoLongitude: photoGeo!.longitude,
@@ -852,7 +852,7 @@ function RegisterScreen({
           <TextInput value={form.company} onChangeText={(value) => setField('company', value)} style={styles.input} />
         </Field>
         <Text style={styles.label}>Photograph</Text>
-        {photo ? <Image source={{ uri: photo }} style={styles.photo} /> : <Text style={styles.hint}>A photograph is required. Location is captured with the photo.</Text>}
+        {photo ? <Image source={{ uri: photo }} style={styles.photo} /> : null}
         {photo && photoGeo ? (
           <Text style={styles.hint}>
             Photo location: {photoGeo.latitude.toFixed(5)}, {photoGeo.longitude.toFixed(5)}
@@ -1028,9 +1028,6 @@ function RegisterScreen({
             placeholder="HH:MM"
             style={styles.input}
           />
-        </Field>
-        <Field label="Remarks">
-          <TextInput value={form.remarks} onChangeText={(value) => setField('remarks', value)} style={styles.input} />
         </Field>
         <View style={styles.consentBox}>
           <Text style={styles.consentTitle}>Returning visitor face match</Text>

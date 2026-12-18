@@ -107,7 +107,6 @@ export function SignaturePad({
         {label}
         {required ? <em className="req"> *</em> : null}
       </span>
-      <p className="field-hint">Sign with a finger or a mouse.</p>
       <canvas
         ref={canvasRef}
         className="signature-canvas"

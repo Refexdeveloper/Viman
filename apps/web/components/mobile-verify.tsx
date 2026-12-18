@@ -112,7 +112,6 @@ export function MobileVerify({
 
   return (
     <div className="otp-box">
-      {foreign && !mailOk ? <p className="field-hint">Enter the mail id. The code is sent to that address.</p> : null}
       {!sent ? (
         <button className="btn btn-secondary" type="button" disabled={!ready || busy} onClick={send}>
           {busy ? 'Sending…' : sendLabel}

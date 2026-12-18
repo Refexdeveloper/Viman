@@ -1755,6 +1755,8 @@ p.location-fixed { padding: 8px 0; }
   border-radius: 14px;
   padding: 10px 10px 6px;
 }
+.desk-open { cursor: pointer; }
+.desk-open:hover { box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08); }
 .desk-person { display: flex; align-items: flex-start; gap: 8px; }
 .desk-person img, .desk-photo-fallback {
   width: 42px;
@@ -1798,10 +1800,23 @@ p.location-fixed { padding: 8px 0; }
 
 .desk-visitors .visit-card table { width: 100%; }
 
-.desk-visitors .id-file {
+.id-proof-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 10px;
-  font-size: 0.88rem;
-  color: #334155;
+}
+
+.id-proof-preview {
+  display: block;
+  margin-top: 10px;
+  max-width: 220px;
+  border-radius: 8px;
+  border: 1px solid #d7e2ea;
+}
+
+.id-proof .field {
+  margin-top: 12px;
 }
 
 .desk-visitors .visit-form h2 {
