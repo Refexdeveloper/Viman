@@ -81,14 +81,30 @@ export function membersPayload(members: MemberDraft[]) {
   }));
 }
 
+export function AddVisitorButton({ count, onAdd }: { count: number; onAdd: () => void }) {
+  const full = count >= MAX_GROUP_SIZE;
+  return (
+    <button className="add-visitor" type="button" disabled={full} onClick={onAdd}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <circle cx="9" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M3.5 18.5c.7-2.6 2.8-4 5.5-4s4.8 1.4 5.5 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M18 8v6M15 11h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+      Add a visitor ({count})
+    </button>
+  );
+}
+
 export function GroupMembers({
   members,
   errors,
   onChange,
+  onRemove,
 }: {
   members: MemberDraft[];
   errors: Record<string, string>;
   onChange: (next: MemberDraft[]) => void;
+  onRemove?: (index: number) => void;
 }) {
   if (members.length === 0) return null;
 
@@ -105,7 +121,14 @@ export function GroupMembers({
       {errors.members ? <p className="form-error">{errors.members}</p> : null}
       {members.map((member, index) => (
         <div className="group-member" key={index}>
-          <h3>Visitor {index + 2}</h3>
+          <div className="group-member-head">
+            <h3>Visitor {index + 2}</h3>
+            {onRemove ? (
+              <button className="linkish" type="button" onClick={() => onRemove(index)}>
+                Remove
+              </button>
+            ) : null}
+          </div>
           <label className="field">
             <span>Name</span>
             <input value={member.name} onChange={(event) => update(index, { name: event.target.value })} />

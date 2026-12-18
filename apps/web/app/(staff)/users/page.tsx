@@ -26,6 +26,7 @@ export default function UsersPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(canView);
   const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<UserRow | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -54,11 +55,24 @@ export default function UsersPage() {
 
   function closeForm() {
     setFormOpen(false);
+    setEditing(null);
     setName('');
     setEmail('');
     setPassword('');
     setRoleId('');
     setLocationId('');
+    setFieldErrors({});
+    setFormError('');
+  }
+
+  function openEdit(user: UserRow) {
+    setEditing(user);
+    setFormOpen(true);
+    setName(user.name);
+    setEmail(user.email);
+    setPassword('');
+    setRoleId(user.role?.id ?? '');
+    setLocationId(user.location?.id ?? '');
     setFieldErrors({});
     setFormError('');
   }
@@ -70,7 +84,8 @@ export default function UsersPage() {
     const next: Record<string, string> = {};
     if (!name.trim()) next.name = 'Enter a name.';
     if (!email.trim()) next.email = 'Enter an email.';
-    if (password.length < 8) next.password = 'Use at least 8 characters.';
+    if (!editing && password.length < 8) next.password = 'Use at least 8 characters.';
+    if (editing && password && password.length < 8) next.password = 'Use at least 8 characters.';
     if (!roleId) next.roleId = 'Choose a role.';
     if (roleNeedsLocation && !locationId) next.locationId = 'Choose a location for this role.';
     setFieldErrors(next);
@@ -78,15 +93,16 @@ export default function UsersPage() {
     if (Object.keys(next).length) return;
     setSaving(true);
     try {
-      await api('/users', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          password,
-          roleId,
-          ...(locationId ? { locationId } : {}),
-        }),
+      const body = {
+        name: name.trim(),
+        email: email.trim(),
+        roleId,
+        ...(locationId ? { locationId } : {}),
+        ...(password ? { password } : {}),
+      };
+      await api(editing ? `/users/${editing.id}` : '/users', {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify(editing ? body : { ...body, password }),
       });
       closeForm();
       await load();
@@ -142,7 +158,7 @@ export default function UsersPage() {
             {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
           </label>
           <label className="field">
-            <span>Password</span>
+            <span>{editing ? 'Password (leave blank to keep the current one)' : 'Password'}</span>
             <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
             {fieldErrors.password ? <span className="field-error">{fieldErrors.password}</span> : null}
           </label>
@@ -178,7 +194,7 @@ export default function UsersPage() {
               Cancel
             </button>
             <button className="btn btn-primary" type="submit" disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? 'Saving…' : editing ? 'Save changes' : 'Save'}
             </button>
           </div>
         </form>
@@ -211,6 +227,11 @@ export default function UsersPage() {
                     </span>
                   </td>
                   <td>
+                    {canCreate ? (
+                      <button className="linkish" type="button" onClick={() => openEdit(user)}>
+                        Edit
+                      </button>
+                    ) : null}
                     {canDeactivate && user.status === 'ACTIVE' && user.id !== me.user.id ? (
                       <button className="linkish" type="button" onClick={() => setPending(user)}>
                         Deactivate

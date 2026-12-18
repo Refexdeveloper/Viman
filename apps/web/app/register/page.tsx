@@ -20,23 +20,42 @@ export default function RegisterPage() {
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('location')?.toLowerCase() ?? '';
     if (code) setFromQr(true);
+    let cancelled = false;
 
-    api<{ purposes: Purpose[] }>('/public/purposes')
-      .then((data) => setPurposes(data.purposes))
-      .catch(() => setFormError('The registration form could not be loaded.'));
-    api<{ locations: SiteOption[] }>('/public/locations')
-      .then((data) => {
-        setLocations(data.locations);
-        const match = data.locations.find((location) => location.code.toLowerCase() === code);
+    async function load(attempt = 0): Promise<void> {
+      try {
+        const [purposeData, locationData] = await Promise.all([
+          api<{ purposes: Purpose[] }>('/public/purposes'),
+          api<{ locations: SiteOption[] }>('/public/locations'),
+        ]);
+        if (cancelled) return;
+        setPurposes(purposeData.purposes);
+        setLocations(locationData.locations);
+        const match = locationData.locations.find((location) => location.code.toLowerCase() === code);
         if (code && match) {
           setLocationId(match.id);
           setMode('form');
-          return;
+          setFormError('');
+        } else if (code) {
+          setFormError('This registration link does not match a location.');
         }
-        if (code && !match) setFormError('This registration link does not match a location.');
-      })
-      .catch(() => setFormError('The registration form could not be loaded.'))
-      .finally(() => setBooting(false));
+        setBooting(false);
+      } catch {
+        if (cancelled) return;
+        // A scan can land while the API is restarting. Keep trying before showing an error.
+        if (attempt < 8) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1000));
+          return load(attempt + 1);
+        }
+        setFormError('The registration form could not be loaded.');
+        setBooting(false);
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const locationCode = useMemo(() => {
@@ -79,6 +98,11 @@ export default function RegisterPage() {
             <h1>Register your visit</h1>
             {chosen ? <p className="location-fixed">{chosen.name}</p> : null}
             <p className="lede">Use the VIMAN app if it is installed, or register on this phone.</p>
+            {fromQr && formError ? (
+              <button className="btn btn-primary" type="button" onClick={() => window.location.reload()}>
+                Try again
+              </button>
+            ) : null}
             <div className="choice-row">
               <button className="option-card" type="button" onClick={openApp}>
                 <span className="option-icon" aria-hidden>

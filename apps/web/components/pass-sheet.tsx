@@ -16,6 +16,8 @@ export type PassPreview = {
   validUntil: string;
   locationName: string;
   qrDataUrl: string;
+  /** Photograph taken at registration, as a data URL. Printed on the visitor card. */
+  photo?: string;
 };
 
 export type PassEntry = { pass: PassPreview; photoSrc?: string; signatureSrc?: string };
@@ -39,7 +41,12 @@ export function PassSheet({
   return (
     <section className="pass-sheet">
       {entries.map((entry) => (
-        <PassCard key={entry.pass.registrationId || entry.pass.registrationNo} pass={entry.pass} photoSrc={entry.photoSrc} signatureSrc={entry.signatureSrc} />
+        <PassCard
+          key={entry.pass.registrationId || entry.pass.registrationNo}
+          pass={entry.pass}
+          photoSrc={entry.photoSrc || entry.pass.photo}
+          signatureSrc={entry.signatureSrc}
+        />
       ))}
       <div className="no-print actions">
         <button className="btn btn-primary" type="button" onClick={() => window.print()}>

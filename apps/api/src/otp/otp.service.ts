@@ -69,7 +69,7 @@ export class OtpService {
         throw new ServiceUnavailableException('This number cannot receive an SMS, and email is not set up.');
       }
       if (!EMAIL.test(email)) {
-        throw new BadRequestException('Enter the work email. The code is sent there, because an SMS cannot be sent to this number.');
+        throw new BadRequestException('Enter the mail id. The code is sent there, because an SMS cannot be sent to this number.');
       }
     }
     this.prune();

@@ -28,8 +28,7 @@ export function PhoneField({
     const nextCountry = DIAL_COUNTRIES.find((row) => row.dial === nextDial) ?? DIAL_COUNTRIES[0];
     const trimmed = national.slice(0, nextCountry.maxLen);
     onChange(
-      composeMobile(nextDial, trimmed) ||
-        (nextDial === DEFAULT_DIAL ? trimmed : trimmed ? `+${nextDial}${trimmed}` : ''),
+      composeMobile(nextDial, trimmed) || (nextDial === DEFAULT_DIAL ? '' : `+${nextDial}`),
     );
   }
 

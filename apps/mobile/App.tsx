@@ -798,45 +798,6 @@ function RegisterScreen({
         <Field label="Mobile number" error={errors.mobile}>
           <PhoneInput value={form.mobile} onChange={(value) => setField('mobile', value)} />
         </Field>
-        {otpRequired ? (
-          mobileVerified ? (
-            <Text style={styles.hint}>Mobile number verified.</Text>
-          ) : !otpSent ? (
-            <Pressable
-              style={[styles.secondary, !validMobile(form.mobile) || otpBusy ? styles.disabled : null]}
-              disabled={!validMobile(form.mobile) || otpBusy}
-              onPress={sendOtp}
-            >
-              <Text style={styles.secondaryText}>{otpBusy ? 'Sending…' : 'Send code to this mobile'}</Text>
-            </Pressable>
-          ) : (
-            <View>
-              <Field label="6 digit code">
-                <TextInput
-                  value={otpCode}
-                  onChangeText={(value) => setOtpCode(value.replace(/\D/g, ''))}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  style={styles.input}
-                />
-              </Field>
-              <Pressable
-                style={[styles.primary, otpCode.length !== 6 || otpBusy ? styles.disabled : null]}
-                disabled={otpCode.length !== 6 || otpBusy}
-                onPress={verifyOtp}
-              >
-                <Text style={styles.primaryText}>{otpBusy ? 'Checking…' : 'Verify'}</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.secondary, otpWait > 0 || otpBusy ? styles.disabled : null]}
-                disabled={otpWait > 0 || otpBusy}
-                onPress={sendOtp}
-              >
-                <Text style={styles.secondaryText}>{otpWait > 0 ? `Send again in ${otpWait}s` : 'Send again'}</Text>
-              </Pressable>
-            </View>
-          )
-        ) : null}
         <Field label="Mail ID" error={errors.email}>
           <TextInput
             value={form.email}
@@ -847,6 +808,46 @@ function RegisterScreen({
             style={styles.input}
           />
         </Field>
+        {otpRequired ? (
+          mobileVerified ? (
+            <Text style={styles.hint}>Mobile number verified.</Text>
+          ) : !otpSent ? (
+            <Pressable
+              style={[styles.secondary, !validMobile(form.mobile) || otpBusy ? styles.disabled : null]}
+              disabled={!validMobile(form.mobile) || otpBusy}
+              onPress={sendOtp}
+            >
+              <Text style={styles.secondaryText}>{otpBusy ? 'Sending…' : 'Send SMS code'}</Text>
+            </Pressable>
+          ) : (
+            <View>
+              <Text style={styles.hint}>SMS is sent</Text>
+              <Field label="OTP">
+                <TextInput
+                  value={otpCode}
+                  onChangeText={(value) => setOtpCode(value.replace(/\D/g, ''))}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  style={styles.input}
+                />
+              </Field>
+              <Pressable
+                style={[styles.secondary, otpWait > 0 || otpBusy ? styles.disabled : null]}
+                disabled={otpWait > 0 || otpBusy}
+                onPress={sendOtp}
+              >
+                <Text style={styles.secondaryText}>{otpWait > 0 ? `Resend in ${otpWait}s` : 'Resend'}</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primary, otpCode.length !== 6 || otpBusy ? styles.disabled : null]}
+                disabled={otpCode.length !== 6 || otpBusy}
+                onPress={verifyOtp}
+              >
+                <Text style={styles.primaryText}>{otpBusy ? 'Checking…' : 'Verify'}</Text>
+              </Pressable>
+            </View>
+          )
+        ) : null}
         <Field label="Company" error={errors.company}>
           <TextInput value={form.company} onChangeText={(value) => setField('company', value)} style={styles.input} />
         </Field>
@@ -927,7 +928,7 @@ function RegisterScreen({
             }}
           >
             <Text>
-              {host.name} · {host.employeeCode}
+              {host.name}
             </Text>
             <Text style={styles.hint}>{host.departmentName || 'No department'}</Text>
           </Pressable>

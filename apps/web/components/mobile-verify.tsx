@@ -2,36 +2,52 @@
 
 import { useEffect, useState } from 'react';
 import { ApiError, api } from '../lib/api';
+import { isForeignMobile } from '../lib/phone';
+
+const MAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * Asks the visitor to prove they hold the mobile number: we text a 6 digit code, they type it back.
- * Calls onVerified with a proof the registration sends along. Changing the number clears it.
+ * Indian numbers get an SMS. Any other number gets the same code by email.
+ * The registration can be saved only after the typed code matches.
  */
 export function MobileVerify({
   mobile,
+  email,
   canSend,
   verified,
   onVerified,
 }: {
   mobile: string;
+  email: string;
   /** False until the number looks valid. */
   canSend: boolean;
   verified: boolean;
   onVerified: (proof: string, code: string) => void;
 }) {
+  const foreign = isForeignMobile(mobile);
+  const mailOk = MAIL.test(email.trim());
   const [sent, setSent] = useState(false);
   const [channel, setChannel] = useState<'sms' | 'email'>('sms');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
   const [error, setError] = useState('');
+  const [rejected, setRejected] = useState(false);
 
-  // A different number needs its own code.
   useEffect(() => {
     setSent(false);
     setCode('');
     setError('');
+    setRejected(false);
   }, [mobile]);
+
+  useEffect(() => {
+    if (!foreign) return;
+    setSent(false);
+    setCode('');
+    setError('');
+    setRejected(false);
+  }, [email, foreign]);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -40,12 +56,19 @@ export function MobileVerify({
   }, [wait]);
 
   async function send() {
+    if (foreign && !mailOk) {
+      setError('Enter the mail id. The code is sent to that address.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const result = await api<{ resendAfterSeconds: number; channel?: string }>('/public/otp/send', {
         method: 'POST',
-        body: JSON.stringify({ mobile: mobile.trim() }),
+        body: JSON.stringify({
+          mobile: mobile.trim(),
+          ...(foreign ? { email: email.trim() } : {}),
+        }),
       });
       setSent(true);
       setChannel(result.channel === 'email' ? 'email' : 'sms');
@@ -66,9 +89,11 @@ export function MobileVerify({
         method: 'POST',
         body: JSON.stringify({ mobile: mobile.trim(), otp: code.trim() }),
       });
+      setRejected(false);
       onVerified(result.mobileProof, code.trim());
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setRejected(true);
+      setError(err instanceof ApiError ? err.message : 'That code is not right.');
     } finally {
       setBusy(false);
     }
@@ -77,37 +102,46 @@ export function MobileVerify({
   if (verified) {
     return (
       <div className="otp-matched">
-        <p>Code matched</p>
-        <p className="otp-code">{code}</p>
+        <p>{foreign ? 'Email verified' : 'Mobile verified'}</p>
       </div>
     );
   }
 
+  const sendLabel = foreign ? 'Send email code' : 'Send SMS code';
+  const ready = canSend && (!foreign || mailOk);
+
   return (
     <div className="otp-box">
+      {foreign && !mailOk ? <p className="field-hint">Enter the mail id. The code is sent to that address.</p> : null}
       {!sent ? (
-        <button className="btn btn-secondary" type="button" disabled={!canSend || busy} onClick={send}>
-          {busy ? 'Sending…' : 'Send code to this mobile'}
+        <button className="btn btn-secondary" type="button" disabled={!ready || busy} onClick={send}>
+          {busy ? 'Sending…' : sendLabel}
         </button>
       ) : (
         <>
           <p className="otp-sent">{channel === 'email' ? 'Email is sent' : 'SMS is sent'}</p>
-          <label className="field">
-            <span>6 digit code</span>
+          <label className={`field${rejected ? ' otp-bad' : ''}`}>
+            <span>OTP</span>
             <input
               value={code}
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={6}
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+              placeholder="6 digit code"
+              aria-invalid={rejected}
+              onChange={(event) => {
+                setCode(event.target.value.replace(/\D/g, ''));
+                setRejected(false);
+                setError('');
+              }}
             />
           </label>
           <div className="actions">
+            <button className="btn btn-secondary" type="button" disabled={!ready || busy || wait > 0} onClick={send}>
+              {wait > 0 ? `Resend in ${wait}s` : 'Resend'}
+            </button>
             <button className="btn btn-primary" type="button" disabled={busy || code.length !== 6} onClick={verify}>
               {busy ? 'Checking…' : 'Verify'}
-            </button>
-            <button className="btn btn-secondary" type="button" disabled={busy || wait > 0} onClick={send}>
-              {wait > 0 ? `Resend in ${wait}s` : 'Resend'}
             </button>
           </div>
         </>

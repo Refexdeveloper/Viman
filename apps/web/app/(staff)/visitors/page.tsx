@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Dialog } from '../../../components/dialog';
 import {
+  AddVisitorButton,
   GroupMembers,
   MemberDraft,
   groupSize,
@@ -16,10 +17,11 @@ import { PhoneField } from '../../../components/phone-field';
 import { FaceConsent } from '../../../components/face-consent';
 import { PhotoCapture } from '../../../components/photo-capture';
 import { PrivacyConsent } from '../../../components/privacy-consent';
+import { MobileVerify } from '../../../components/mobile-verify';
 import { SignaturePad } from '../../../components/signature-pad';
-import { canChooseLocation, isVisitorDesk, LocationOption, useStaff } from '../../../components/staff';
+import { canChooseLocation, isReception, isVisitorDesk, LocationOption, useStaff } from '../../../components/staff';
 import { ApiError, api } from '../../../lib/api';
-import { isValidMobile, normalizeMobile } from '../../../lib/phone';
+import { isForeignMobile, isValidMobile, normalizeMobile } from '../../../lib/phone';
 
 type Purpose = { id: string; name: string; isOther: boolean; active: boolean };
 type Host = { id: string; employeeCode: string; name: string; departmentName: string };
@@ -47,6 +49,8 @@ type Registration = {
   idProofNumber?: string;
   idProofName?: string;
   hasPhoto: boolean;
+  status: string;
+  printed: boolean;
   locationId: string;
   locationName: string;
   groupId: string | null;
@@ -119,9 +123,11 @@ function ocrTypeFor(proofType: string) {
 export default function VisitorsPage() {
   const me = useStaff();
   const visitorDesk = isVisitorDesk(me);
+  const reception = isReception(me);
   const chooseLocationAllowed = canChooseLocation(me);
   const canView = me.user.permissions.includes('visitors.view');
   const canCreate = me.user.permissions.includes('visitors.create');
+  const canCheck = me.user.permissions.includes('visitors.checkin');
   const [entry, setEntry] = useState<'home' | 'new' | 'return'>('home');
   const [purposes, setPurposes] = useState<Purpose[]>([]);
   const [form, setForm] = useState(EMPTY);
@@ -135,6 +141,10 @@ export default function VisitorsPage() {
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [privacyConsent, setPrivacyConsent] = useState(false);
+  const [mobileProof, setMobileProof] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [verifiedMobile, setVerifiedMobile] = useState('');
+  const mobileVerified = !!mobileProof && verifiedMobile === normalizeMobile(form.mobile);
   const [faceConsent, setFaceConsent] = useState(false);
   const [faceBusy, setFaceBusy] = useState(false);
   const [faceNote, setFaceNote] = useState('');
@@ -148,15 +158,17 @@ export default function VisitorsPage() {
   const [reissueBusy, setReissueBusy] = useState(false);
   const [invite, setInvite] = useState<{ url: string; qrDataUrl: string; locationName?: string } | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
-  const [inviteCopied, setInviteCopied] = useState(false);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [hostQuery, setHostQuery] = useState('');
+  const [hostMenu, setHostMenu] = useState(false);
+  const [returnReady, setReturnReady] = useState(false);
+  const [returnBusy, setReturnBusy] = useState(false);
+  const [returnNote, setReturnNote] = useState('');
   const [visitorQuery, setVisitorQuery] = useState('');
   const [knownVisitors, setKnownVisitors] = useState<KnownVisitor[]>([]);
   const [rows, setRows] = useState<Registration[]>([]);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [printing, setPrinting] = useState(false);
   const [loading, setLoading] = useState(canView);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrFileLabel, setOcrFileLabel] = useState('');
@@ -196,48 +208,13 @@ export default function VisitorsPage() {
     };
   }, [canCreate, locationId]);
 
-  async function copyInviteUrl() {
-    if (!invite?.url) return;
-    try {
-      await navigator.clipboard.writeText(invite.url);
-      setInviteCopied(true);
-      window.setTimeout(() => setInviteCopied(false), 2000);
-    } catch {
-      setInviteCopied(false);
-    }
-  }
-
-  function printInviteQr() {
-    if (!invite?.qrDataUrl) return;
-    const popup = window.open('', '_blank', 'noopener,noreferrer,width=420,height=560');
-    if (!popup) return;
-    const title = invite.locationName ? `Register — ${invite.locationName}` : 'Register on your phone';
-    popup.document.write(`<!doctype html><html><head><title>${title}</title>
-      <style>
-        body{font-family:system-ui,sans-serif;text-align:center;padding:24px;color:#111}
-        img{width:280px;height:280px;margin:16px auto;display:block}
-        p{font-size:13px;word-break:break-all;max-width:340px;margin:8px auto}
-        h1{font-size:18px;margin:0}
-      </style></head><body>
-      <h1>${title}</h1>
-      <p>Scan with your phone to register this visit</p>
-      <img src="${invite.qrDataUrl}" alt="Registration QR" />
-      <p>${invite.url}</p>
-      <script>window.onload=function(){window.print()}<\/script>
-      </body></html>`);
-    popup.document.close();
-  }
-
   async function loadList(nextPage: number) {
-    const params = new URLSearchParams({ page: String(nextPage) });
+    const params = new URLSearchParams({ page: String(nextPage), board: '1' });
     if (locationId) params.set('locationId', locationId);
     const data = await api<{ total: number; page: number; pageSize: number; registrations: Registration[] }>(
       `/visitor-registrations?${params}`,
     );
     setRows(data.registrations);
-    setTotal(data.total);
-    setPage(data.page);
-    setPageSize(data.pageSize);
   }
 
   useEffect(() => {
@@ -260,7 +237,7 @@ export default function VisitorsPage() {
     setHosts([]);
   }
 
-  function openEntry(next: 'new' | 'return') {
+  function resetForm() {
     setForm(EMPTY);
     setPhoto('');
     setSignature('');
@@ -270,11 +247,33 @@ export default function VisitorsPage() {
     setHosts([]);
     setVisitorQuery('');
     setKnownVisitors([]);
+    setReturnReady(false);
+    setReturnBusy(false);
+    setReturnNote('');
+    setHostMenu(false);
     setFieldErrors({});
     setFormError('');
-    setNotice('');
     setPrivacyConsent(false);
+    setFaceConsent(false);
+    setMembers([]);
+    setMobileProof('');
+    setOtpCode('');
+    setVerifiedMobile('');
+    setPass(null);
+    setMorePasses([]);
+    setPassPhoto('');
+  }
+
+  function openEntry(next: 'new' | 'return') {
+    resetForm();
+    setNotice('');
     setEntry(next);
+  }
+
+  function backToDesk(message: string) {
+    resetForm();
+    setNotice(message);
+    setEntry('home');
   }
 
   const selectedPurpose = purposes.find((purpose) => purpose.id === form.purposeId);
@@ -341,40 +340,6 @@ export default function VisitorsPage() {
     };
   }, [visitorQuery, canCreate]);
 
-  function openRow(row: Registration) {
-    setPicked(row.locationId);
-    setMembers([]);
-    setForm({
-      ...EMPTY,
-      name: row.name ?? '',
-      mobile: row.mobile ?? '',
-      email: row.email || row.personalEmail || '',
-      personalEmail: '',
-      company: row.company ?? '',
-      purposeId: row.purposeId ?? '',
-      customPurpose: row.customPurpose ?? '',
-      hostEmployeeId: row.hostEmployeeId ?? '',
-      hostName: row.hostName ?? '',
-      department: row.department ?? '',
-      // A group is saved from its first person; opening one person edits just that person.
-      visitorCount: row.isGroupLead ? String(row.visitorCount) : '1',
-      visitDate: row.visitDate ?? '',
-      arrivalTime: row.arrivalTime ?? '',
-      remarks: row.remarks ?? '',
-      idProofType: row.idProofType && ocrTypeFor(row.idProofType) ? row.idProofType : 'DRIVING_LICENCE',
-      idProofNumber: row.idProofNumber && !String(row.idProofNumber).includes('•') ? row.idProofNumber : '',
-      idProofName: row.idProofName ?? '',
-    });
-    setOcrFileLabel('');
-    setHostQuery(row.hostName);
-    setPhoto('');
-    setPhotoGeo(null);
-    setKeptPhoto(row.hasPhoto ? { id: row.id, mobile: row.mobile, visitDate: row.visitDate } : null);
-    setNotice('');
-    setFormError('');
-    setFieldErrors({});
-  }
-
   const keptMatch = Boolean(
     keptPhoto &&
       normalizeMobile(form.mobile) === normalizeMobile(keptPhoto.mobile) &&
@@ -408,6 +373,65 @@ export default function VisitorsPage() {
       company: '',
     }));
     setNotice(`Loaded ${suggestion.name}. This does not check them in. Check the visit details, then save.`);
+  }
+
+  async function matchReturning() {
+    if (!isValidMobile(form.mobile)) {
+      setReturnNote('Enter the mobile number they used last time.');
+      return;
+    }
+    if (!photo) {
+      setReturnNote('Take a photograph so the face can be matched.');
+      return;
+    }
+    if (!locationId) {
+      setReturnNote('This desk has no location.');
+      return;
+    }
+    setReturnBusy(true);
+    setReturnNote('');
+    try {
+      const typed = normalizeMobile(form.mobile);
+      const [listed, faces] = await Promise.all([
+        api<{ visitors: KnownVisitor[] }>(`/visitor-registrations/visitors?q=${encodeURIComponent(form.mobile.trim())}`),
+        api<{ suggestions: FaceSuggestion[]; note: string | null }>('/visitor-registrations/face-suggest', {
+          method: 'POST',
+          body: JSON.stringify({ photo, locationId, faceMatchConsent: true }),
+        }),
+      ]);
+      const byMobile = listed.visitors.find((visitor) => normalizeMobile(visitor.mobile) === typed);
+      const byFace = faces.suggestions.find(
+        (suggestion) =>
+          suggestion.band === 'strong' &&
+          suggestion.canConfirm &&
+          suggestion.autoCheckIn === false &&
+          normalizeMobile(suggestion.mobile) === typed,
+      );
+      if (!byMobile || !byFace || byFace.visitorId !== byMobile.id) {
+        setReturnNote('The mobile number and the photograph do not match the same returning visitor.');
+        return;
+      }
+      setForm((current) => ({
+        ...current,
+        name: byMobile.name ?? '',
+        mobile: byMobile.mobile ?? current.mobile,
+        email: byMobile.email || byMobile.personalEmail || '',
+        personalEmail: '',
+        company: byMobile.company ?? '',
+      }));
+      setKeptPhoto(
+        byMobile.photoRegistrationId
+          ? { id: byMobile.photoRegistrationId, mobile: byMobile.mobile, visitDate: form.visitDate }
+          : null,
+      );
+      setFaceConsent(true);
+      setNotice(`${byMobile.name} matched by mobile number and photograph. Check the visit, then save.`);
+      setReturnReady(true);
+    } catch (err) {
+      setReturnNote(err instanceof ApiError ? err.message : 'The match could not be checked.');
+    } finally {
+      setReturnBusy(false);
+    }
   }
 
   async function onFaceSuggest() {
@@ -450,6 +474,7 @@ export default function VisitorsPage() {
     const next: Record<string, string> = {};
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
+    else if (!mobileVerified) next.mobile = 'Verify the code before saving.';
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid mail id.';
     if (!form.company.trim()) next.company = 'Enter the company.';
     if (!locationId) next.locationId = 'Choose a location.';
@@ -487,6 +512,7 @@ export default function VisitorsPage() {
         privacyConsent: true,
         faceMatchConsent: faceConsent,
         ...(signature ? { signature } : {}),
+        ...(mobileVerified ? { mobileProof, otp: otpCode } : {}),
       };
       const proofNumber = form.idProofNumber.trim();
       const proofName = form.idProofName.trim();
@@ -512,35 +538,38 @@ export default function VisitorsPage() {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setPass(result.pass);
-      setPassPhoto(
-        photo || (result.registration.hasPhoto ? `/backend/visitor-registrations/${result.registration.id}/photo` : ''),
-      );
-      setMorePasses(
-        result.members.flatMap((member, index) =>
-          member.pass
-            ? [
-                {
-                  pass: member.pass,
-                  photoSrc:
-                    members[index]?.photo ||
-                    (member.registration.hasPhoto
-                      ? `/backend/visitor-registrations/${member.registration.id}/photo`
-                      : ''),
-                  signatureSrc: members[index]?.signature || '',
-                },
-              ]
-            : [],
-        ),
-      );
       const everyone = result.members.length + 1;
-      setNotice(
-        result.continued
-          ? `Registration ${result.registration.registrationNo} was already open for this mobile and date. The saved details are shown.`
-          : everyone > 1
-            ? `Registered ${everyone} visitors. The group contact is ${result.registration.registrationNo}.`
-            : `Registered ${result.registration.registrationNo}.`,
-      );
+      const saved = result.continued
+        ? `Registration ${result.registration.registrationNo} was already open for this mobile and date.`
+        : everyone > 1
+          ? `Registered ${everyone} visitors. The group contact is ${result.registration.registrationNo}.`
+          : `Registered ${result.registration.registrationNo}.`;
+      if (visitorDesk) {
+        backToDesk(saved);
+      } else {
+        setPass(result.pass);
+        setPassPhoto(
+          photo || (result.registration.hasPhoto ? `/backend/visitor-registrations/${result.registration.id}/photo` : ''),
+        );
+        setMorePasses(
+          result.members.flatMap((member, index) =>
+            member.pass
+              ? [
+                  {
+                    pass: member.pass,
+                    photoSrc:
+                      members[index]?.photo ||
+                      (member.registration.hasPhoto
+                        ? `/backend/visitor-registrations/${member.registration.id}/photo`
+                        : ''),
+                    signatureSrc: members[index]?.signature || '',
+                  },
+                ]
+              : [],
+          ),
+        );
+        setNotice(saved);
+      }
       if (canView) await loadList(1);
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : 'Something went wrong.');
@@ -558,13 +587,55 @@ export default function VisitorsPage() {
       setPass(next);
       setMorePasses([]);
       const row = rows.find((item) => item.id === reissueId);
-      setPassPhoto(row?.hasPhoto ? `/backend/visitor-registrations/${reissueId}/photo` : '');
+      setPassPhoto(next.photo || (row?.hasPhoto ? `/backend/visitor-registrations/${reissueId}/photo` : ''));
       setReissueId('');
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : 'Something went wrong.');
       setReissueId('');
     } finally {
       setReissueBusy(false);
+    }
+  }
+
+  async function printBoard(chosen: Registration[]) {
+    const open = chosen.filter((row) => (row.status || 'OPEN').toUpperCase() === 'OPEN');
+    if (!open.length || printing) return;
+    setPrinting(true);
+    setListError('');
+    try {
+      const issued: PassEntry[] = [];
+      for (const row of open) {
+        const next = await api<PassPreview>(`/visitor-registrations/${row.id}/pass`, { method: 'POST' });
+        issued.push({
+          pass: next,
+          photoSrc: next.photo || (row.hasPhoto ? `/backend/visitor-registrations/${row.id}/photo` : ''),
+        });
+      }
+      const [first, ...rest] = issued;
+      if (first) {
+        setPass(first.pass);
+        setPassPhoto(first.photoSrc ?? '');
+        setMorePasses(rest);
+      }
+      setPickedIds((current) => current.filter((id) => !open.some((row) => row.id === id)));
+      await loadList(1);
+    } catch (err) {
+      setListError(err instanceof ApiError ? err.message : 'The visitor card could not be printed.');
+    } finally {
+      setPrinting(false);
+    }
+  }
+
+  async function moveVisit(action: 'check-in' | 'check-out', row: Registration) {
+    setListError('');
+    try {
+      await api(`/visitor-registrations/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({ registrationId: row.id }),
+      });
+      await loadList(1);
+    } catch (err) {
+      setListError(err instanceof ApiError ? err.message : 'The visit could not be updated.');
     }
   }
 
@@ -630,19 +701,16 @@ export default function VisitorsPage() {
       <div className="no-print desk-visitors visit-shell">
       <div className="page-head">
         <div>
-          <h1>{visitorDesk ? 'Registration' : 'Visitors'}</h1>
+          <h1>{visitorDesk && entry === 'return' ? 'Returning visitor' : visitorDesk ? 'Registration' : 'Visitors'}</h1>
           <p className="lede">
-            {visitorDesk
-              ? 'Show this code, or register a new or returning visitor on this screen.'
-              : 'Register a visitor for a host and a visit date.'}
+            {reception
+              ? 'Print a card, check a visitor in, then check them out when they leave.'
+              : visitorDesk
+                ? 'Show this code, or register a new or returning visitor on this screen.'
+                : 'Register a visitor for a host and a visit date.'}
           </p>
         </div>
       </div>
-      {visitorDesk && entry !== 'home' ? (
-        <button className="btn btn-secondary" type="button" onClick={() => setEntry('home')}>
-          Back
-        </button>
-      ) : null}
       {!visitorDesk && chooseLocationAllowed ? (
       <section className="visit-card">
         <LocationCards
@@ -655,31 +723,20 @@ export default function VisitorsPage() {
         {fieldErrors.locationId ? <span className="field-error">{fieldErrors.locationId}</span> : null}
       </section>
       ) : null}
-      {canCreate && (!visitorDesk || entry === 'home') ? (
+      {canCreate && !reception && (!visitorDesk || entry === 'home') ? (
         <section className="visit-card invite-panel">
           <h2 className="panel-title">Scan for registration</h2>
+          {visitorDesk && notice ? <p className="hint">{notice}</p> : null}
           {!locationId ? (
             <p className="hint">Choose a location to show the registration QR code.</p>
           ) : inviteBusy && !invite ? (
             <p className="hint">Loading QR…</p>
           ) : invite?.qrDataUrl ? (
-            <div className="invite-row">
-              <img className="invite-qr" src={invite.qrDataUrl} alt="Phone registration QR" />
-              <div className="invite-copy">
-                {invite.locationName ? <p className="hint">Location: {invite.locationName}</p> : null}
-                <p className="mono invite-url">{invite.url}</p>
-                <div className="actions">
-                  <button className="btn btn-secondary" type="button" onClick={copyInviteUrl}>
-                    {inviteCopied ? 'Copied' : 'Copy link'}
-                  </button>
-                  <a className="btn btn-secondary" href={invite.url} target="_blank" rel="noreferrer">
-                    Open page
-                  </a>
-                  <button className="btn btn-primary" type="button" onClick={printInviteQr}>
-                    Print QR
-                  </button>
-                </div>
+            <div className="qr-stage">
+              <div className="qr-frame">
+                <img className="invite-qr" src={invite.qrDataUrl} alt="Phone registration QR" />
               </div>
+              <p className="qr-caption">Point the phone camera at this code</p>
             </div>
           ) : (
             <p className="hint">
@@ -688,31 +745,75 @@ export default function VisitorsPage() {
             </p>
           )}
           {visitorDesk ? (
-            <div className="choice-row">
-              <button className="option-card" type="button" onClick={() => openEntry('new')}>
-                <span className="option-copy">
-                  <strong>New visitor</strong>
+            <div className="lane-row">
+              <button className="lane-card lane-blue" type="button" onClick={() => openEntry('new')}>
+                <span className="lane-icon" aria-hidden>
+                  <PersonPlusIcon />
+                </span>
+                <span className="lane-copy">
+                  <strong>New visitor <span className="lane-arrow">→</span></strong>
                   <small>First visit at this site</small>
                 </span>
+                <span className="lane-bar" aria-hidden />
               </button>
-              <button className="option-card" type="button" onClick={() => openEntry('return')}>
-                <span className="option-copy">
-                  <strong>Returning visitor</strong>
+              <button className="lane-card lane-orange" type="button" onClick={() => openEntry('return')}>
+                <span className="lane-icon" aria-hidden>
+                  <PersonBackIcon />
+                </span>
+                <span className="lane-copy">
+                  <strong>Returning visitor <span className="lane-arrow">→</span></strong>
                   <small>We already have their details</small>
                 </span>
+                <span className="lane-bar" aria-hidden />
               </button>
             </div>
           ) : null}
         </section>
       ) : null}
-      {canCreate && (!visitorDesk || entry !== 'home') ? (
+      {visitorDesk && entry === 'return' && !returnReady ? (
+        <section className="visit-card visit-form">
+          <h2>Returning visitor</h2>
+          <p className="hint">Enter the mobile number and take a photograph. Both have to match the same person.</p>
+          {returnNote ? <p className="form-error">{returnNote}</p> : null}
+          <PhoneField
+            value={form.mobile ?? ''}
+            onChange={(value) => {
+              setField('mobile', value);
+              setReturnNote('');
+            }}
+          />
+          <PhotoCapture
+            value={photo}
+            geo={photoGeo}
+            hint="The photograph is compared with the face stored for this mobile number."
+            onChange={(next, geo) => {
+              setPhoto(next);
+              setPhotoGeo(geo);
+              setReturnNote('');
+            }}
+            onClear={() => {
+              setPhoto('');
+              setPhotoGeo(null);
+            }}
+          />
+          <div className="actions" style={{ marginTop: 16 }}>
+            <button className="btn btn-secondary" type="button" onClick={() => setEntry('home')}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" type="button" disabled={returnBusy} onClick={() => void matchReturning()}>
+              {returnBusy ? 'Matching…' : 'Match visitor'}
+            </button>
+          </div>
+        </section>
+      ) : null}
+      {canCreate && !reception && (!visitorDesk || entry === 'new' || (entry === 'return' && returnReady)) ? (
         <form className="visit-card visit-form" onSubmit={onSubmit} noValidate>
           <p className="visit-kicker">Visitor ID assigned when you save</p>
           <h2>{entry === 'return' ? 'Returning visitor' : entry === 'new' ? 'New visitor' : 'Register a visitor'}</h2>
           {formError ? <p className="form-error">{formError}</p> : null}
           {notice ? <p className="hint">{notice}</p> : null}
           <div className="visit-grid">
-          {!visitorDesk || entry === 'return' ? (
+          {!visitorDesk ? (
           <>
           <div className="field span-2">
             <span>Returning visitor</span>
@@ -775,21 +876,47 @@ export default function VisitorsPage() {
             <input value={form.name ?? ''} onChange={(event) => setField('name', event.target.value)} />
             {fieldErrors.name ? <span className="field-error">{fieldErrors.name}</span> : null}
           </label>
-          <PhoneField
-            value={form.mobile ?? ''}
-            error={fieldErrors.mobile}
-            onChange={(value) => setField('mobile', value)}
-          />
+          <div>
+            <PhoneField
+              value={form.mobile ?? ''}
+              error={fieldErrors.mobile}
+              onChange={(value) => {
+                setField('mobile', value);
+                setMobileProof('');
+                setOtpCode('');
+                setVerifiedMobile('');
+              }}
+            />
+          </div>
           <label className="field">
             <span>Mail ID</span>
             <input
               type="email"
               value={form.email ?? ''}
               placeholder="name@email.com"
-              onChange={(event) => setField('email', event.target.value)}
+              onChange={(event) => {
+                setField('email', event.target.value);
+                if (isForeignMobile(form.mobile)) {
+                  setMobileProof('');
+                  setOtpCode('');
+                  setVerifiedMobile('');
+                }
+              }}
             />
-            {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
+              {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
           </label>
+          <MobileVerify
+            mobile={form.mobile ?? ''}
+            email={form.email ?? ''}
+            canSend={isValidMobile(form.mobile)}
+            verified={mobileVerified}
+            onVerified={(proof, code) => {
+              setMobileProof(proof);
+              setOtpCode(code);
+              setVerifiedMobile(normalizeMobile(form.mobile));
+              setFieldErrors((current) => ({ ...current, mobile: '' }));
+            }}
+          />
           <label className="field span-2">
             <span>Company</span>
             <input value={form.company ?? ''} placeholder="Company name" onChange={(event) => setField('company', event.target.value)} />
@@ -797,9 +924,6 @@ export default function VisitorsPage() {
           </label>
           <div className="field span-2">
             <span>ID proof</span>
-            <p className="field-hint">
-              One proof only. OCR fills the number and the name on the ID — confirm both, then save.
-            </p>
             <div className="option-row">
               {ID_PROOF_OPTIONS.map((item) => {
                 const selected = (form.idProofType ?? 'DRIVING_LICENCE') === item.value;
@@ -915,33 +1039,18 @@ export default function VisitorsPage() {
             </div>
           ) : null}
           </div>
-          <div className="field span-2">
+          <label className="field">
             <span>Purpose</span>
-            <div className="option-row">
-              {purposes.map((purpose) => {
-                const selected = form.purposeId === purpose.id;
-                return (
-                  <button
-                    key={purpose.id}
-                    type="button"
-                    className={`option-card${selected ? ' is-selected' : ''}`}
-                    aria-pressed={selected}
-                    onClick={() => setField('purposeId', purpose.id)}
-                  >
-                    <span className="option-icon option-letter" aria-hidden>
-                      {purpose.name.slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="option-copy">
-                      <strong>{purpose.name}</strong>
-                      {purpose.isOther ? <small>Type your own</small> : null}
-                    </span>
-                    {selected ? <CheckMark /> : null}
-                  </button>
-                );
-              })}
-            </div>
+            <select value={form.purposeId ?? ''} onChange={(event) => setField('purposeId', event.target.value)}>
+              <option value="">Choose a purpose</option>
+              {purposes.map((purpose) => (
+                <option key={purpose.id} value={purpose.id}>
+                  {purpose.name}
+                </option>
+              ))}
+            </select>
             {fieldErrors.purposeId ? <span className="field-error">{fieldErrors.purposeId}</span> : null}
-          </div>
+          </label>
           {selectedPurpose?.isOther ? (
             <label className="field span-2">
               <span>Custom purpose</span>
@@ -952,26 +1061,34 @@ export default function VisitorsPage() {
               {fieldErrors.customPurpose ? <span className="field-error">{fieldErrors.customPurpose}</span> : null}
             </label>
           ) : null}
-          <div className="field">
+          <div className="field host-field">
             <span>Host</span>
             <div className="search-input">
               <SearchIcon />
               <input
                 value={hostQuery ?? ''}
-                placeholder={locationId ? 'Hosts at this location — type to narrow' : 'Choose a location first'}
+                placeholder={locationId ? 'Type a host name' : 'Choose a location first'}
                 disabled={!locationId}
-                onChange={(event) => setHostQuery(event.target.value)}
+                onFocus={() => setHostMenu(true)}
+                onBlur={() => window.setTimeout(() => setHostMenu(false), 180)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setHostQuery(value);
+                  setHostMenu(true);
+                  if (form.hostEmployeeId && value !== form.hostName) {
+                    setForm((current) => ({ ...current, hostEmployeeId: '', hostName: '', department: '' }));
+                  }
+                }}
               />
-            </div>
-            {form.hostName ? <p className="hint">Selected: {form.hostName}. {form.department}</p> : null}
-            {fieldErrors.host ? <span className="field-error">{fieldErrors.host}</span> : null}
-            {hosts.length ? (
-              <div className="host-results">
+              {hostMenu && hosts.length ? (
+              <div className="host-results host-menu">
                 {hosts.map((host) => (
                   <button
                     key={host.id}
                     type="button"
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
+                      setHostMenu(false);
                       setHostQuery(host.name);
                       setForm((current) => ({
                         ...current,
@@ -982,57 +1099,20 @@ export default function VisitorsPage() {
                       setHosts([]);
                     }}
                   >
-                    {host.name} · {host.employeeCode} · {host.departmentName || 'No department'}
+                    <span className="host-pick-name">{host.name}</span>
+                    {host.departmentName ? <span className="host-pick-dept">{host.departmentName}</span> : null}
                   </button>
                 ))}
               </div>
             ) : null}
+            </div>
+            {form.hostName ? <p className="hint">Selected: {form.hostName}. {form.department}</p> : null}
+            {fieldErrors.host ? <span className="field-error">{fieldErrors.host}</span> : null}
           </div>
           <label className="field">
             <span>Department</span>
             <input value={form.department ?? ''} readOnly />
           </label>
-          <div className="field">
-            <span>Visitors</span>
-            <div className="pill-row">
-              {[1, 2, 3, 4, 5].map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  className={`pill${Number(form.visitorCount) === count ? ' is-selected' : ''}`}
-                  aria-pressed={Number(form.visitorCount) === count}
-                  onClick={() => setField('visitorCount', String(count))}
-                >
-                  {count}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={`pill${Number(form.visitorCount) > 5 ? ' is-selected' : ''}`}
-                aria-pressed={Number(form.visitorCount) > 5}
-                onClick={() => {
-                  if (Number(form.visitorCount) <= 5) setField('visitorCount', '6');
-                }}
-              >
-                More
-              </button>
-            </div>
-            {Number(form.visitorCount) > 5 ? (
-              <input
-                type="number"
-                min={6}
-                max={20}
-                aria-label="Number of visitors"
-                value={form.visitorCount ?? ''}
-                onChange={(event) => setField('visitorCount', event.target.value)}
-              />
-            ) : null}
-            <p className="field-hint">Each extra person gets their own visitor ID.</p>
-            {fieldErrors.visitorCount ? <span className="field-error">{fieldErrors.visitorCount}</span> : null}
-          </div>
-          <div className="span-2">
-            <GroupMembers members={members} errors={fieldErrors} onChange={setMembers} />
-          </div>
           <label className="field">
             <span>Visit date</span>
             <input
@@ -1069,6 +1149,26 @@ export default function VisitorsPage() {
             }}
           />
           </div>
+          <div className="field">
+            <AddVisitorButton
+              count={Math.max(1, Number(form.visitorCount) || 1)}
+              onAdd={() =>
+                setField('visitorCount', String(Math.min(20, (Number(form.visitorCount) || 1) + 1)))
+              }
+            />
+            {fieldErrors.visitorCount ? <span className="field-error">{fieldErrors.visitorCount}</span> : null}
+          </div>
+          <div className="span-2">
+            <GroupMembers
+              members={members}
+              errors={fieldErrors}
+              onChange={setMembers}
+              onRemove={(index) => {
+                setMembers((current) => current.filter((_, at) => at !== index));
+                setField('visitorCount', String(Math.max(1, (Number(form.visitorCount) || 1) - 1)));
+              }}
+            />
+          </div>
           <div className="span-2">
           <PrivacyConsent
             checked={privacyConsent}
@@ -1081,7 +1181,7 @@ export default function VisitorsPage() {
           </div>
           </div>
           <div className="actions visit-actions">
-            <button className="btn btn-primary" type="submit" disabled={saving || !privacyConsent}>
+            <button className="btn btn-primary" type="submit" disabled={saving || !privacyConsent || !mobileVerified}>
               {saving ? 'Saving…' : members.length ? `Save ${members.length + 1} registrations` : 'Save registration'}
             </button>
           </div>
@@ -1090,74 +1190,21 @@ export default function VisitorsPage() {
       {!visitorDesk && listError ? <p className="form-error">{listError}</p> : null}
       {!visitorDesk && canView && loading ? <p>Loading…</p> : null}
       {!visitorDesk && canView && !loading ? (
-        <div className="visit-card">
-          {rows.length === 0 ? (
-            <p>No visitors are registered.</p>
-          ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Number</th>
-                  <th>Visitor</th>
-                  <th>Mobile</th>
-                  <th>Location</th>
-                  <th>Host</th>
-                  <th>Purpose</th>
-                  <th>Date</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <td className="mono">{row.registrationNo}</td>
-                    <td>
-                      {row.name}
-                      {row.groupId ? <span className="group-tag">{row.isGroupLead ? 'Group lead' : 'Group'}</span> : null}
-                    </td>
-                    <td>{row.mobile}</td>
-                    <td>{row.locationName}</td>
-                    <td>{row.hostName}</td>
-                    <td>{row.isOther ? row.customPurpose : row.purposeName}</td>
-                    <td>
-                      {row.visitDate} {row.arrivalTime}
-                    </td>
-                    <td>
-                      {canCreate ? (
-                        <>
-                          <button className="linkish" type="button" onClick={() => openRow(row)}>
-                            Open
-                          </button>{' '}
-                          <button className="linkish" type="button" onClick={() => setReissueId(row.id)}>
-                            Pass
-                          </button>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {total > pageSize ? (
-            <div className="pager">
-              <button className="btn btn-secondary" type="button" disabled={page <= 1} onClick={() => loadList(page - 1)}>
-                Previous
-              </button>
-              <span>
-                Page {page} of {Math.ceil(total / pageSize)}
-              </span>
-              <button
-                className="btn btn-secondary"
-                type="button"
-                disabled={page >= Math.ceil(total / pageSize)}
-                onClick={() => loadList(page + 1)}
-              >
-                Next
-              </button>
-            </div>
-          ) : null}
-        </div>
+        <ReceptionBoard
+          rows={rows}
+          pickedIds={pickedIds}
+          printing={printing}
+          canCreate={canCreate}
+          canCheck={canCheck}
+          onToggle={(id, on) =>
+            setPickedIds((current) => (on ? [...current, id] : current.filter((item) => item !== id)))
+          }
+          onToggleAll={(ids, on) =>
+            setPickedIds((current) => (on ? Array.from(new Set([...current, ...ids])) : current.filter((id) => !ids.includes(id))))
+          }
+          onPrint={(chosen) => void printBoard(chosen)}
+          onMove={(action, row) => void moveVisit(action, row)}
+        />
       ) : null}
       </div>
       {pass ? (
@@ -1185,6 +1232,138 @@ export default function VisitorsPage() {
         />
       ) : null}
     </>
+  );
+}
+
+function visitLane(row: Registration) {
+  const status = (row.status || 'OPEN').toUpperCase();
+  if (status === 'CHECKED_OUT') return 'out';
+  if (status === 'CHECKED_IN') return 'site';
+  return 'print';
+}
+
+function ReceptionBoard({
+  rows,
+  pickedIds,
+  printing,
+  canCreate,
+  canCheck,
+  onToggle,
+  onToggleAll,
+  onPrint,
+  onMove,
+}: {
+  rows: Registration[];
+  pickedIds: string[];
+  printing: boolean;
+  canCreate: boolean;
+  canCheck: boolean;
+  onToggle: (id: string, on: boolean) => void;
+  onToggleAll: (ids: string[], on: boolean) => void;
+  onPrint: (rows: Registration[]) => void;
+  onMove: (action: 'check-in' | 'check-out', row: Registration) => void;
+}) {
+  const waiting = rows.filter((row) => visitLane(row) === 'print');
+  const onSite = rows.filter((row) => visitLane(row) === 'site');
+  const left = rows.filter((row) => visitLane(row) === 'out');
+  const waitingIds = waiting.map((row) => row.id);
+  const allWaiting = waitingIds.length > 0 && waitingIds.every((id) => pickedIds.includes(id));
+  const lanes = [
+    { key: 'print', title: 'To print', hint: 'Print the card, then check in', tone: 'blue', count: waiting.length, rows: waiting },
+    { key: 'site', title: 'On site', hint: 'Card printed, still inside', tone: 'green', count: onSite.length, rows: onSite },
+    { key: 'out', title: 'Checked out', hint: 'Left the site', tone: 'red', count: left.length, rows: left },
+  ] as const;
+  return (
+    <section className="desk-board">
+      {canCreate ? (
+        <div className="desk-board-tools">
+          <button
+            className="btn btn-secondary"
+            type="button"
+            disabled={!waiting.length || printing}
+            onClick={() => onToggleAll(waitingIds, !allWaiting)}
+          >
+            {allWaiting ? 'Clear selection' : 'Select all'}
+          </button>
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={!pickedIds.length || printing}
+            onClick={() => onPrint(rows.filter((row) => pickedIds.includes(row.id)))}
+          >
+            {printing ? 'Printing…' : `Print selected (${pickedIds.length})`}
+          </button>
+        </div>
+      ) : null}
+      <div className="desk-lanes">
+        {lanes.map((lane) => (
+          <section key={lane.key} className={`desk-lane desk-lane-${lane.tone}`}>
+            <header>
+              <div>
+                <h2>{lane.title}</h2>
+                <p>{lane.hint}</p>
+              </div>
+              <strong>{lane.count}</strong>
+            </header>
+            {lane.rows.length === 0 ? <p className="desk-empty">None</p> : null}
+            <ul>
+              {lane.rows.map((row) => {
+                const purpose = row.isOther ? row.customPurpose : row.purposeName;
+                const detail = [purpose, row.hostName, row.visitDate, row.locationName].filter(Boolean).join(' · ');
+                const status = (row.status || 'OPEN').toUpperCase();
+                return (
+                  <li key={row.id}>
+                    <div className="desk-person">
+                      {status === 'OPEN' && canCreate ? (
+                        <input
+                          type="checkbox"
+                          checked={pickedIds.includes(row.id)}
+                          disabled={printing}
+                          aria-label={`Select ${row.name}`}
+                          onChange={(event) => onToggle(row.id, event.target.checked)}
+                        />
+                      ) : null}
+                      {row.hasPhoto ? (
+                        <img src={`/backend/visitor-registrations/${row.id}/photo`} alt="" />
+                      ) : (
+                        <span className="desk-photo-fallback" aria-hidden>
+                          {row.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div>
+                        <strong>{row.name}</strong>
+                        <span className="mono">{row.registrationNo}</span>
+                        {detail ? <small>{detail}</small> : null}
+                      </div>
+                      <em>{status === 'CHECKED_OUT' ? 'Checked out' : status === 'CHECKED_IN' ? 'On site' : row.printed ? 'Check in' : 'To print'}</em>
+                    </div>
+                    {status === 'OPEN' || status === 'CHECKED_IN' ? (
+                      <div className="desk-actions">
+                        {status === 'OPEN' && canCreate ? (
+                          <button className="linkish" type="button" disabled={printing} onClick={() => onPrint([row])}>
+                            Print
+                          </button>
+                        ) : null}
+                        {status === 'OPEN' && row.printed && canCheck ? (
+                          <button className="linkish" type="button" onClick={() => onMove('check-in', row)}>
+                            Check in
+                          </button>
+                        ) : null}
+                        {status === 'CHECKED_IN' && canCheck ? (
+                          <button className="linkish" type="button" onClick={() => onMove('check-out', row)}>
+                            Check out
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -1243,6 +1422,26 @@ function LocationCards({
         })}
       </div>
     </div>
+  );
+}
+
+function PersonPlusIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="9" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M3.5 18.5c.7-2.6 2.8-4 5.5-4s4.8 1.4 5.5 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M18 8v6M15 11h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PersonBackIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="10" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M4.2 18.5c.7-2.6 2.8-4 5.8-4 1.4 0 2.7.3 3.7.9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M16 15.5h4.2M18.2 13.4l2.2 2.1-2.2 2.1" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

@@ -333,7 +333,7 @@ class _StaffShellState extends State<StaffShell> {
       (label: 'Dashboard', page: DashboardPage(api: widget.api, me: widget.me, site: widget.site)),
     ];
     if (allows(me, 'visitors.view') || allows(me, 'visitors.create')) {
-      items.add((label: 'Visitors', page: VisitorsPage(api: widget.api, site: widget.site)));
+      items.add((label: 'Visitors', page: VisitorsPage(api: widget.api, site: widget.site, showRegister: !isReception(me))));
     }
     if (allows(me, 'visitors.create')) {
       items.add((label: 'Registration QR', page: RegistrationQrPage(api: widget.api, site: widget.site)));
@@ -1560,9 +1560,10 @@ class _FxToast extends StatelessWidget {
 }
 
 class VisitorsPage extends StatefulWidget {
-  const VisitorsPage({super.key, required this.api, required this.site});
+  const VisitorsPage({super.key, required this.api, required this.site, this.showRegister = true});
   final VimanApi api;
   final Map<String, dynamic>? site;
+  final bool showRegister;
   @override
   State<VisitorsPage> createState() => _VisitorsPageState();
 }
@@ -1604,15 +1605,33 @@ class _VisitorsPageState extends State<VisitorsPage> {
   }
 
   Future<void> printRows(List<Map<String, dynamic>> chosen) async {
-    if (chosen.isEmpty || printing) return;
+    final open = chosen.where((row) => _visitStatus(row) == 'OPEN').toList();
+    if (open.isEmpty || printing) return;
     setState(() => printing = true);
     try {
       final passes = <Map<String, dynamic>>[];
-      for (final row in chosen) {
+      for (final row in open) {
         final data = await widget.api.send('/visitor-registrations/${row['id']}/pass', method: 'POST');
         if (data is Map) passes.add(await passWithPhoto(widget.api, data, '${row['id']}'));
       }
       if (passes.isNotEmpty) await printVisitorPasses(passes);
+      setState(() {
+        error = '';
+        selected.removeAll(open.map((row) => '${row['id']}'));
+      });
+      await _load();
+    } catch (err) {
+      setState(() => error = '$err');
+    } finally {
+      if (mounted) setState(() => printing = false);
+    }
+  }
+
+  Future<void> moveVisit(String action, Map<String, dynamic> row) async {
+    if (printing) return;
+    setState(() => printing = true);
+    try {
+      await widget.api.send('/visitor-registrations/$action', method: 'POST', body: {'registrationId': '${row['id']}'});
       setState(() => error = '');
       await _load();
     } catch (err) {
@@ -1626,7 +1645,8 @@ class _VisitorsPageState extends State<VisitorsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: widget.showRegister
+          ? FloatingActionButton.extended(
         backgroundColor: teal,
         foregroundColor: Colors.white,
         onPressed: () async {
@@ -1634,7 +1654,8 @@ class _VisitorsPageState extends State<VisitorsPage> {
           _load();
         },
         label: const Text('Register'),
-      ),
+      )
+          : null,
       body: RefexWash(
         child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1644,36 +1665,40 @@ class _VisitorsPageState extends State<VisitorsPage> {
           final left = rows.where((row) => _visitStatus(row) == 'CHECKED_OUT').toList();
           final lanes = [
             _visitLane(
-              title: 'Scheduled visitors',
-              hint: 'Not checked in yet',
-              icon: Icons.schedule,
-              c1: const Color(0xFF6F9BFF),
-              c2: const Color(0xFF2F5BEA),
-              soft: const Color(0xFFEEF3FF),
+              title: 'To print',
+              hint: 'Print the card, then check in',
+              icon: Icons.print_outlined,
+              c1: const Color(0xFF7EB0FF),
+              c2: const Color(0xFF2F6FE4),
+              soft: const Color(0xFFEAF2FF),
+              wash: const Color(0xFFF4F8FF),
+              bar: const Color(0xFF3B82F6),
               rows: waiting,
-              tag: 'Check in',
             ),
             _visitLane(
               title: 'On site',
-              hint: 'Checked in now',
-              icon: Icons.verified_outlined,
-              c1: const Color(0xFF34D9A0),
+              hint: 'Card printed, still inside',
+              icon: Icons.how_to_reg_outlined,
+              c1: const Color(0xFF5DDEAA),
               c2: const Color(0xFF0C9F68),
               soft: const Color(0xFFE7F9F1),
+              wash: const Color(0xFFF2FCF7),
+              bar: const Color(0xFF12B981),
               rows: onSite,
-              tag: 'On site',
             ),
             _visitLane(
               title: 'Checked out',
-              hint: 'Left during this period',
+              hint: 'Left the site',
               icon: Icons.logout,
-              c1: const Color(0xFFFF7B8A),
-              c2: const Color(0xFFE5304A),
+              c1: const Color(0xFFFF9AA6),
+              c2: const Color(0xFFE11D48),
               soft: const Color(0xFFFFF0F2),
+              wash: const Color(0xFFFFF6F7),
+              bar: const Color(0xFFEF4444),
               rows: left,
-              tag: 'Checked out',
             ),
           ];
+          final allWaitingSelected = waiting.isNotEmpty && waiting.every((row) => selected.contains('${row['id']}'));
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -1682,7 +1707,6 @@ class _VisitorsPageState extends State<VisitorsPage> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Text('Open visits', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: ink)),
                   OutlinedButton(
                     onPressed: waiting.isEmpty || printing
                         ? null
@@ -1694,7 +1718,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
                               selected.addAll(ids);
                             }
                           }),
-                    child: Text(waiting.isNotEmpty && waiting.every((row) => selected.contains('${row['id']}')) ? 'Clear selection' : 'Select all'),
+                    child: Text(allWaitingSelected ? 'Clear selection' : 'Select all'),
                   ),
                   FilledButton(
                     onPressed: selected.isEmpty || printing ? null : () => printRows(rows.where((row) => selected.contains('${row['id']}')).toList()),
@@ -1702,14 +1726,16 @@ class _VisitorsPageState extends State<VisitorsPage> {
                   ),
                 ],
               ),
-              if (error.isNotEmpty) Text(error, style: const TextStyle(color: Color(0xFFE5304A))),
+              if (error.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(error, style: const TextStyle(color: Color(0xFFE5304A))),
+              ],
               const SizedBox(height: 16),
-              if (!wide) ...[
+              if (!wide)
                 for (var i = 0; i < lanes.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 16),
+                  if (i > 0) const SizedBox(height: 18),
                   lanes[i],
                 ],
-              ],
               if (wide)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1739,45 +1765,63 @@ class _VisitorsPageState extends State<VisitorsPage> {
     required Color c1,
     required Color c2,
     required Color soft,
+    required Color wash,
+    required Color bar,
     required List<Map<String, dynamic>> rows,
-    required String tag,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _toneCard(
-          c1: c1,
-          c2: c2,
-          soft: soft,
-          child: Row(
-            children: [
-              _toneIcon(icon, c1, c2),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF111A28))),
-                    const SizedBox(height: 3),
-                    Text(hint, style: const TextStyle(fontSize: 12.5, color: Color(0xFF3A4656))),
-                  ],
+    return Container(
+      decoration: BoxDecoration(
+        color: wash,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: c1.withValues(alpha: 0.85)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+            child: Row(
+              children: [
+                _toneIcon(icon, c1, c2),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c2)),
+                      const SizedBox(height: 2),
+                      Text(hint, style: const TextStyle(fontSize: 12.5, color: Color(0xFF3A4656))),
+                    ],
+                  ),
                 ),
-              ),
-              Text('${rows.length}', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: c2, height: 1)),
-            ],
+                Text('${rows.length}', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: c2, height: 1)),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        if (rows.isEmpty) const Text('None', style: TextStyle(color: muted)),
-        for (final row in rows) _visitCard(row, c1, c2, soft, tag),
-      ],
+          if (rows.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Text('None', style: TextStyle(color: muted)),
+            ),
+          for (final row in rows) _visitCard(row, c1, c2, soft, bar),
+          Container(height: 5, color: bar),
+        ],
+      ),
     );
   }
 
-  Widget _visitCard(Map<String, dynamic> row, Color c1, Color c2, Color soft, String tag) {
-    final onSite = _visitStatus(row) == 'CHECKED_IN';
+  String _tagFor(Map<String, dynamic> row) {
+    final status = _visitStatus(row);
     final printed = _printed(row);
-    final label = onSite && printed ? 'Printed' : tag;
+    if (status == 'CHECKED_OUT') return 'Checked out';
+    if (status == 'CHECKED_IN') return printed ? 'On site' : 'Print card';
+    return printed ? 'Check in' : 'To print';
+  }
+
+  Widget _visitCard(Map<String, dynamic> row, Color c1, Color c2, Color soft, Color bar) {
+    final status = _visitStatus(row);
+    final printed = _printed(row);
     final id = '${row['id']}';
     final detail = [
       '${row['purposeName'] ?? ''}',
@@ -1786,17 +1830,18 @@ class _VisitorsPageState extends State<VisitorsPage> {
       '${row['locationName'] ?? ''}',
     ].where((part) => part.trim().isNotEmpty && part != 'null').join(' · ');
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
       child: _toneCard(
         c1: c1,
         c2: c2,
         soft: soft,
+        bar: bar,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                if (_visitStatus(row) == 'OPEN')
+                if (status == 'OPEN')
                   Checkbox(
                     value: selected.contains(id),
                     activeColor: c2,
@@ -1824,7 +1869,7 @@ class _VisitorsPageState extends State<VisitorsPage> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(20), border: Border.all(color: c1.withValues(alpha: 0.7))),
-                  child: Text(label, style: TextStyle(color: c2, fontSize: 11, fontWeight: FontWeight.w800)),
+                  child: Text(_tagFor(row), style: TextStyle(color: c2, fontSize: 11, fontWeight: FontWeight.w800)),
                 ),
               ],
             ),
@@ -1832,13 +1877,31 @@ class _VisitorsPageState extends State<VisitorsPage> {
               const SizedBox(height: 8),
               Text(detail, style: const TextStyle(color: Color(0xFF3A4656), height: 1.3)),
             ],
-            if (_visitStatus(row) == 'OPEN')
+            if (status == 'OPEN' || status == 'CHECKED_IN')
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: printing ? null : () => printPass(row),
-                  style: TextButton.styleFrom(foregroundColor: c2),
-                  child: const Text('Print'),
+                child: Wrap(
+                  spacing: 4,
+                  children: [
+                    if (status == 'OPEN')
+                      TextButton(
+                        onPressed: printing ? null : () => printPass(row),
+                        style: TextButton.styleFrom(foregroundColor: c2),
+                        child: const Text('Print'),
+                      ),
+                    if (status == 'OPEN' && printed)
+                      TextButton(
+                        onPressed: printing ? null : () => moveVisit('check-in', row),
+                        style: TextButton.styleFrom(foregroundColor: c2),
+                        child: const Text('Check in'),
+                      ),
+                    if (status == 'CHECKED_IN')
+                      TextButton(
+                        onPressed: printing ? null : () => moveVisit('check-out', row),
+                        style: TextButton.styleFrom(foregroundColor: c2),
+                        child: const Text('Check out'),
+                      ),
+                  ],
                 ),
               ),
           ],
@@ -1861,20 +1924,26 @@ class _VisitorsPageState extends State<VisitorsPage> {
     );
   }
 
-  Widget _toneCard({required Color c1, required Color c2, required Color soft, required Widget child}) {
+  Widget _toneCard({required Color c1, required Color c2, required Color soft, required Color bar, required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c1.withValues(alpha: 0.55)),
+        border: Border.all(color: c1.withValues(alpha: 0.7)),
         boxShadow: [
-          BoxShadow(color: soft, spreadRadius: 2),
-          BoxShadow(color: c2.withValues(alpha: 0.12), blurRadius: 16, offset: const Offset(0, 8)),
+          BoxShadow(color: soft, spreadRadius: 1),
+          BoxShadow(color: c2.withValues(alpha: 0.1), blurRadius: 16, offset: const Offset(0, 8)),
         ],
       ),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.fromLTRB(14, 14, 14, 12), child: child),
+          Container(height: 4, color: bar),
+        ],
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { ApiError, api } from '../lib/api';
 import {
+  AddVisitorButton,
   GroupMembers,
   MemberDraft,
   groupSize,
@@ -11,7 +12,7 @@ import {
   validateMembers,
 } from './group-members';
 import { PassEntry, PassPreview } from './pass-sheet';
-import { isValidMobile, normalizeMobile } from '../lib/phone';
+import { isForeignMobile, isValidMobile, normalizeMobile } from '../lib/phone';
 import { MobileVerify } from './mobile-verify';
 import { PhoneField } from './phone-field';
 import { FaceConsent } from './face-consent';
@@ -105,6 +106,7 @@ export function VisitorForm({
   const [formError, setFormError] = useState('');
   const [hosts, setHosts] = useState<Host[]>([]);
   const [hostQuery, setHostQuery] = useState(initial?.hostName ?? '');
+  const [hostMenu, setHostMenu] = useState(false);
   const [saving, setSaving] = useState(false);
   const [privacyConsent, setPrivacyConsent] = useState(false);
   const [faceConsent, setFaceConsent] = useState(false);
@@ -144,7 +146,7 @@ export function VisitorForm({
 
   useEffect(() => {
     const query = hostQuery.trim();
-    if (!form.locationId || (form.hostEmployeeId && query === form.hostName)) {
+    if (!form.locationId || query.length < 1 || (form.hostEmployeeId && query === form.hostName)) {
       setHosts([]);
       return;
     }
@@ -177,7 +179,7 @@ export function VisitorForm({
     const next: Record<string, string> = {};
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
-    else if (!mobileVerified) next.mobile = 'Match the SMS code before saving.';
+    else if (!mobileVerified) next.mobile = 'Verify the code before saving.';
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       next.email = 'Enter a valid mail id.';
     }
@@ -245,8 +247,7 @@ export function VisitorForm({
     }
   }
 
-  const visitorTotal = Number(form.visitorCount);
-  const moreVisitors = form.visitorCount === '' || visitorTotal > 5;
+  const visitorTotal = Math.max(1, Number(form.visitorCount) || 1);
 
   return (
     <form className="visit-form" onSubmit={onSubmit} noValidate>
@@ -304,28 +305,41 @@ export function VisitorForm({
             value={form.mobile ?? ''}
             error={fieldErrors.mobile}
             autoComplete="tel-national"
-            onChange={(value) => setField('mobile', value)}
-          />
-          <MobileVerify
-            mobile={form.mobile ?? ''}
-            canSend={isValidMobile(form.mobile)}
-            verified={mobileVerified}
-            onVerified={(proofValue, code) => {
-              setMobileProof(proofValue);
-              setOtpCode(code);
-              setVerifiedMobile(normalizeMobile(form.mobile));
-              setFieldErrors((current) => ({ ...current, mobile: '' }));
+            onChange={(value) => {
+              setField('mobile', value);
+              setMobileProof('');
+              setOtpCode('');
+              setVerifiedMobile('');
             }}
           />
         </div>
-        <Field label="Mail ID" error={fieldErrors.email} hint="Optional.">
+        <Field label="Mail ID" error={fieldErrors.email} hint="Optional. Required when the mobile number is outside India.">
           <input
             type="email"
             value={form.email ?? ''}
             placeholder="name@email.com"
-            onChange={(event) => setField('email', event.target.value)}
+            onChange={(event) => {
+              setField('email', event.target.value);
+              if (isForeignMobile(form.mobile)) {
+                setMobileProof('');
+                setOtpCode('');
+                setVerifiedMobile('');
+              }
+            }}
           />
         </Field>
+        <MobileVerify
+          mobile={form.mobile ?? ''}
+          email={form.email ?? ''}
+          canSend={isValidMobile(form.mobile)}
+          verified={mobileVerified}
+          onVerified={(proofValue, code) => {
+            setMobileProof(proofValue);
+            setOtpCode(code);
+            setVerifiedMobile(normalizeMobile(form.mobile));
+            setFieldErrors((current) => ({ ...current, mobile: '' }));
+          }}
+        />
         <Field className="span-2" label="Company" required error={fieldErrors.company}>
           <input
             value={form.company ?? ''}
@@ -353,33 +367,17 @@ export function VisitorForm({
               setKeptPhoto('');
             }}
           />
-          <FaceConsent checked={faceConsent} onChange={setFaceConsent} />
         </div>
-        <Block className="span-2" label="Purpose" required error={fieldErrors.purposeId}>
-          <div className="option-row">
-            {purposes.map((purpose) => {
-              const selected = form.purposeId === purpose.id;
-              return (
-                <button
-                  key={purpose.id}
-                  type="button"
-                  className={`option-card${selected ? ' is-selected' : ''}`}
-                  aria-pressed={selected}
-                  onClick={() => setField('purposeId', purpose.id)}
-                >
-                  <span className="option-icon option-letter" aria-hidden>
-                    {purpose.name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="option-copy">
-                    <strong>{purpose.name}</strong>
-                    {purpose.isOther ? <small>Type your own</small> : null}
-                  </span>
-                  {selected ? <CheckMark /> : null}
-                </button>
-              );
-            })}
-          </div>
-        </Block>
+        <Field label="Purpose" required error={fieldErrors.purposeId}>
+          <select value={form.purposeId ?? ''} onChange={(event) => setField('purposeId', event.target.value)}>
+            <option value="">Choose a purpose</option>
+            {purposes.map((purpose) => (
+              <option key={purpose.id} value={purpose.id}>
+                {purpose.name}
+              </option>
+            ))}
+          </select>
+        </Field>
         {selectedPurpose?.isOther ? (
           <Field className="span-2" label="Custom purpose" required error={fieldErrors.customPurpose}>
             <input
@@ -398,7 +396,7 @@ export function VisitorForm({
             form.hostName
               ? `Selected ${form.hostName}.`
               : form.locationId
-                ? 'Hosts at this location are listed. Type a name or code to narrow the list.'
+                ? 'Type a name. Matching hosts are listed.'
                 : 'Choose a location before searching for a host.'
           }
         >
@@ -406,33 +404,47 @@ export function VisitorForm({
             <SearchIcon />
             <input
               value={hostQuery ?? ''}
-              placeholder={form.locationId ? 'Search host by name or code...' : 'Choose a location first'}
+              placeholder={form.locationId ? 'Type a host name' : 'Choose a location first'}
               disabled={!form.locationId}
-              onChange={(event) => setHostQuery(event.target.value)}
+              onFocus={() => {
+                if (hostQuery.trim().length >= 1) setHostMenu(true);
+              }}
+              onBlur={() => window.setTimeout(() => setHostMenu(false), 180)}
+              onChange={(event) => {
+                const value = event.target.value;
+                setHostQuery(value);
+                setHostMenu(value.trim().length >= 1);
+                if (form.hostEmployeeId && value !== form.hostName) {
+                  setForm((current) => ({ ...current, hostEmployeeId: '', hostName: '', department: '' }));
+                }
+              }}
             />
+            {hostMenu && hosts.length ? (
+              <div className="host-results host-menu">
+                {hosts.map((host) => (
+                  <button
+                    key={host.id}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setHostMenu(false);
+                      setHostQuery(host.name);
+                      setForm((current) => ({
+                        ...current,
+                        hostEmployeeId: host.id,
+                        hostName: host.name,
+                        department: host.departmentName,
+                      }));
+                      setHosts([]);
+                    }}
+                  >
+                    <span className="host-pick-name">{host.name}</span>
+                    {host.departmentName ? <span className="host-pick-dept">{host.departmentName}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
-          {hosts.length ? (
-            <div className="host-results">
-              {hosts.map((host) => (
-                <button
-                  key={host.id}
-                  type="button"
-                  onClick={() => {
-                    setHostQuery(host.name);
-                    setForm((current) => ({
-                      ...current,
-                      hostEmployeeId: host.id,
-                      hostName: host.name,
-                      department: host.departmentName,
-                    }));
-                    setHosts([]);
-                  }}
-                >
-                  {host.name} · {host.employeeCode} · {host.departmentName || 'No department'}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </Block>
         <Field label="Department" hint="Filled from the host you choose.">
           <input value={form.department ?? ''} readOnly placeholder="Chosen with the host" />
@@ -451,46 +463,6 @@ export function VisitorForm({
             onChange={(event) => setField('arrivalTime', event.target.value)}
           />
         </Field>
-        <Block
-          label="Visitors"
-          required
-          error={fieldErrors.visitorCount}
-          hint="Each extra person gets their own visitor ID."
-        >
-          <div className="pill-row">
-            {[1, 2, 3, 4, 5].map((count) => (
-              <button
-                key={count}
-                type="button"
-                className={`pill${visitorTotal === count ? ' is-selected' : ''}`}
-                aria-pressed={visitorTotal === count}
-                onClick={() => setField('visitorCount', String(count))}
-              >
-                {count}
-              </button>
-            ))}
-            <button
-              type="button"
-              className={`pill${moreVisitors ? ' is-selected' : ''}`}
-              aria-pressed={moreVisitors}
-              onClick={() => {
-                if (!moreVisitors) setField('visitorCount', '6');
-              }}
-            >
-              More
-            </button>
-          </div>
-          {moreVisitors ? (
-            <input
-              type="number"
-              min={6}
-              max={20}
-              aria-label="Number of visitors"
-              value={form.visitorCount ?? ''}
-              onChange={(event) => setField('visitorCount', event.target.value)}
-            />
-          ) : null}
-        </Block>
         <Field className="span-2" label="Remarks" hint="Anything reception or your host should know.">
           <textarea
             value={form.remarks ?? ''}
@@ -500,13 +472,28 @@ export function VisitorForm({
         </Field>
         {members.length ? (
           <div className="span-2">
-            <GroupMembers members={members} errors={fieldErrors} onChange={setMembers} />
+            <GroupMembers
+              members={members}
+              errors={fieldErrors}
+              onChange={setMembers}
+              onRemove={(index) => {
+                setMembers((current) => current.filter((_, at) => at !== index));
+                setField('visitorCount', String(Math.max(1, visitorTotal - 1)));
+              }}
+            />
           </div>
         ) : null}
         <div className="span-2">
           <SignaturePad required error={fieldErrors.signature} onChange={setSignature} />
         </div>
+        <Block label="Visitors" error={fieldErrors.visitorCount}>
+          <AddVisitorButton
+            count={visitorTotal}
+            onAdd={() => setField('visitorCount', String(Math.min(20, visitorTotal + 1)))}
+          />
+        </Block>
         <div className="span-2">
+          <FaceConsent checked={faceConsent} onChange={setFaceConsent} />
           <PrivacyConsent
             checked={privacyConsent}
             error={fieldErrors.privacyConsent}

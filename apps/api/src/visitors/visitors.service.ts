@@ -178,7 +178,7 @@ export class VisitorsService {
       ...needles.map((needle) => ({ locationId: null, location: { contains: needle } })),
     ];
     const named =
-      q.length >= 2
+      q.length >= 1
         ? [
             { employeeCode: { contains: q } },
             { firstName: { contains: q } },
@@ -196,7 +196,7 @@ export class VisitorsService {
         ],
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-      take: q.length >= 2 ? 20 : 40,
+      take: q.length >= 1 ? 20 : 40,
     });
     return {
       hosts: rows.filter((row) => canHost(row)).map((row) => ({
@@ -419,6 +419,7 @@ export class VisitorsService {
    * and all of them share one groupId.
    */
   async save(input: SaveRegistrationDto, actor: AuthUser | null, ip: string, channel: 'desk' | 'phone' = 'desk') {
+    this.otp.assertMatches(input.mobileProof, input.mobile, input.email, input.otp);
     const locationId = actor
       ? await this.locations.require(actor, input.locationId)
       : await this.locations.requirePublic(input.locationId);
@@ -921,6 +922,7 @@ export class VisitorsService {
       validUntil: validUntil(row.visitDate, row.arrivalTime, hours).toISOString(),
       locationName: row.location.name,
       qrDataUrl: await qrDataUrl(token),
+      photo: await photoDataUrl(row.photoFile),
       token,
     };
   }

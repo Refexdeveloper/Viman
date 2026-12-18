@@ -109,6 +109,14 @@ export function isValidMobile(raw: string | null | undefined) {
   return normalizeMobile(raw) !== '';
 }
 
+/** A number outside India. Also true while the foreign dial code is chosen and the digits are still incomplete. */
+export function isForeignMobile(raw: string | null | undefined) {
+  const trimmed = (raw ?? '').trim();
+  if (trimmed.startsWith('+') && !trimmed.startsWith('+91')) return true;
+  const parts = parsePhone(trimmed);
+  return !!parts && parts.dial !== '91';
+}
+
 export function splitPhone(raw: string | null | undefined): { dial: string; national: string } {
   const safe = raw ?? '';
   const parts = parsePhone(safe);

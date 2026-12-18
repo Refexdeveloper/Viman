@@ -1106,7 +1106,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> searchHosts(String value) async {
-    if (value.trim().length < 2) {
+    if (value.trim().isEmpty) {
       setState(() => hosts = []);
       return;
     }
@@ -1699,68 +1699,54 @@ class _RegisterScreenState extends State<RegisterScreen> {
               label: 'Mobile number *',
               valid: _mobileOk,
             ),
+            const SizedBox(height: 14),
+            TextField(controller: email, decoration: regField('Mail ID', Icons.mail_outline, valid: _mailOk), keyboardType: TextInputType.emailAddress),
             if (!widget.staff || otpRequired) ...[
               const SizedBox(height: 12),
-              if (otpSent && (mobileProof == null || mobileProof!.isEmpty))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    otpChannel == 'email' ? 'Email is sent' : 'SMS is sent',
-                    style: const TextStyle(color: Color(0xFF1F7A4D), fontWeight: FontWeight.w700),
+              if ((mobileProof ?? '').isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F6EE),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF1F7A4D), width: 2),
                   ),
+                  child: Text(
+                    _foreignMobile ? 'Email verified' : 'Mobile verified',
+                    style: const TextStyle(color: Color(0xFF1F7A4D), fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                )
+              else if (!otpSent)
+                FilledButton(
+                  onPressed: busy ? null : sendOtp,
+                  child: iconText(Icons.send_outlined, _foreignMobile ? 'Send email code' : 'Send SMS code'),
+                )
+              else ...[
+                Text(
+                  otpChannel == 'email' ? 'Email is sent' : 'SMS is sent',
+                  style: const TextStyle(color: Color(0xFF1F7A4D), fontWeight: FontWeight.w700),
                 ),
-              Container(
-                width: double.infinity,
-                padding: (mobileProof ?? '').isNotEmpty ? const EdgeInsets.fromLTRB(12, 10, 12, 12) : EdgeInsets.zero,
-                decoration: (mobileProof ?? '').isNotEmpty
-                    ? BoxDecoration(
-                        color: const Color(0xFFE8F6EE),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFF1F7A4D), width: 2),
-                      )
-                    : null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 8),
+                TextField(
+                  controller: otp,
+                  decoration: regField('OTP', Icons.pin_outlined),
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    if ((mobileProof ?? '').isNotEmpty)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 6),
-                        child: Text('Code matched', style: TextStyle(color: Color(0xFF1F7A4D), fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                    TextField(
-                      controller: otp,
-                      readOnly: (mobileProof ?? '').isNotEmpty,
-                      decoration: regField(_foreignMobile ? 'Email code' : 'SMS code', _foreignMobile ? Icons.mail_outline : Icons.sms_outlined, valid: (mobileProof ?? '').isNotEmpty),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _foreignMobile
-                    ? 'An SMS cannot be sent to this number. The code is emailed to the work email, and only that code is accepted.'
-                    : 'Only the 6 digit code from the SMS is accepted.',
-                style: const TextStyle(color: muted),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (!otpSent) FilledButton(onPressed: busy ? null : sendOtp, child: iconText(Icons.send_outlined, 'Send')),
-                  if (otpSent && (mobileProof == null || mobileProof!.isEmpty))
-                    FilledButton(onPressed: busy ? null : verifyOtp, child: iconText(Icons.verified_outlined, 'Verify')),
-                  if (otpSent)
                     OutlinedButton(
                       onPressed: busy || resendWait > 0 ? null : sendOtp,
                       child: Text(resendWait > 0 ? 'Resend in ${resendWait}s' : 'Resend'),
                     ),
-                ],
-              ),
+                    FilledButton(onPressed: busy ? null : verifyOtp, child: iconText(Icons.verified_outlined, 'Verify')),
+                  ],
+                ),
+              ],
             ],
-            const SizedBox(height: 14),
-            TextField(controller: email, decoration: regField('Mail ID', Icons.mail_outline, valid: _mailOk), keyboardType: TextInputType.emailAddress),
             const SizedBox(height: 14),
             TextField(controller: company, decoration: regField('Company', Icons.business_outlined, valid: _companyOk), textCapitalization: TextCapitalization.words),
             const SizedBox(height: 16),
@@ -1957,22 +1943,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       TextField(controller: remarks, decoration: regField('Remarks', Icons.notes_outlined), maxLines: 3),
       const SizedBox(height: 12),
       SignaturePad(onChanged: (value) => setState(() => signature = value)),
-      CheckboxListTile(
-        value: face,
-        onChanged: (value) => setState(() => face = value ?? false),
-        title: const Text('I agree to optional face matching for returning visits at this location.'),
-        controlAffinity: ListTileControlAffinity.leading,
-      ),
-      CheckboxListTile(
-        value: privacy,
-        onChanged: (value) => setState(() => privacy = value ?? false),
-        title: const Text('I have read and agree to the Privacy Notice & Terms and Conditions. *'),
-        controlAffinity: ListTileControlAffinity.leading,
-      ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacyScreen())), icon: const Icon(Icons.privacy_tip_outlined), label: const Text('Read the privacy notice')),
-      ),
           ],
         ),
       ),
@@ -1993,6 +1963,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 setState(() => members.add(member));
               },
         child: iconText(Icons.person_add_alt_1_outlined, 'Add a visitor (${1 + members.length})'),
+      ),
+      CheckboxListTile(
+        value: face,
+        onChanged: (value) => setState(() => face = value ?? false),
+        title: const Text('I agree to optional face matching for returning visits at this location.'),
+        controlAffinity: ListTileControlAffinity.leading,
+      ),
+      CheckboxListTile(
+        value: privacy,
+        onChanged: (value) => setState(() => privacy = value ?? false),
+        title: const Text('I have read and agree to the Privacy Notice & Terms and Conditions. *'),
+        controlAffinity: ListTileControlAffinity.leading,
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacyScreen())), icon: const Icon(Icons.privacy_tip_outlined), label: const Text('Read the privacy notice')),
       ),
     ];
     final hold = saveHold;

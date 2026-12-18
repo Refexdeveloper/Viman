@@ -31,6 +31,11 @@ bool isSuperAdmin(Map<String, dynamic> me) {
   return '${staffUser(me)['role'] ?? ''}'.split(',').map((part) => part.trim()).contains('Super Administrator');
 }
 
+bool isReception(Map<String, dynamic> me) {
+  final names = '${staffUser(me)['role'] ?? ''}'.split(',').map((part) => part.trim());
+  return names.contains('Reception') && !names.contains('Super Administrator');
+}
+
 class PurposesPage extends StatefulWidget {
   const PurposesPage({super.key, required this.api, required this.me});
   final VimanApi api;
@@ -735,7 +740,7 @@ class _ReportsPageState extends State<ReportsPage> {
         for (final host in hosts)
           ListTile(
             title: Text('${host['name']}'),
-            subtitle: Text('${host['employeeCode']} · ${host['departmentName'] ?? ''}'),
+            subtitle: Text('${host['departmentName'] ?? ''}'),
             onTap: () => setState(() {
               hostId = '${host['id']}';
               hostName = '${host['name']}';
