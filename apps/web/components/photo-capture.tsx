@@ -26,10 +26,17 @@ export function PhotoCapture({
   required?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const phoneCameraRef = useRef<HTMLInputElement>(null);
+  const photoToken = useRef(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState('');
   const [capturing, setCapturing] = useState(false);
+  const [nativeCamera, setNativeCamera] = useState(false);
   const preview = value || storedSrc || '';
+
+  useEffect(() => {
+    setNativeCamera(prefersNativeCamera());
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -47,14 +54,42 @@ export function PhotoCapture({
     };
   }, [stream]);
 
-  function cameraAvailable() {
-    return window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+  function openCamera() {
+    setCameraError('');
+    if (prefersNativeCamera()) {
+      phoneCameraRef.current?.click();
+      return;
+    }
+    void start();
+  }
+
+  async function usePhonePhoto(file: File | null) {
+    if (!file) return;
+    const token = ++photoToken.current;
+    setCapturing(true);
+    setCameraError('');
+    try {
+      const dataUrl = await fileToSquareJpeg(file);
+      if (token !== photoToken.current) return;
+      onChange(dataUrl, null);
+      setCapturing(false);
+      if (window.isSecureContext && navigator.geolocation) {
+        const position = await readPhotoGeo().catch(() => null);
+        if (position && token === photoToken.current) onChange(dataUrl, position);
+      }
+    } catch (err) {
+      if (token === photoToken.current) {
+        setCameraError(err instanceof Error ? err.message : 'The photograph could not be read.');
+      }
+    } finally {
+      if (token === photoToken.current) setCapturing(false);
+    }
   }
 
   async function start() {
     setCameraError('');
-    if (!cameraAvailable()) {
-      setCameraError('This browser cannot open the camera.');
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setNativeCamera(true);
       return;
     }
     try {
@@ -74,6 +109,7 @@ export function PhotoCapture({
   }
 
   function clear() {
+    photoToken.current += 1;
     stop();
     onChange('', null);
     onClear?.();
@@ -139,9 +175,28 @@ export function PhotoCapture({
           </>
         ) : (
           <>
-            <button className="btn btn-secondary" type="button" onClick={start}>
-              {preview ? 'Retake photograph' : 'Open camera'}
-            </button>
+            {nativeCamera ? (
+              <label className={`btn btn-secondary camera-launch${capturing ? ' is-disabled' : ''}`}>
+                {capturing ? 'Reading photograph…' : preview ? 'Retake photograph' : 'Open camera'}
+                <input
+                  ref={phoneCameraRef}
+                  className="camera-launch-input"
+                  type="file"
+                  accept="image/*"
+                  capture="user"
+                  disabled={capturing}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    event.target.value = '';
+                    void usePhonePhoto(file);
+                  }}
+                />
+              </label>
+            ) : (
+              <button className="btn btn-secondary" type="button" disabled={capturing} onClick={openCamera}>
+                {capturing ? 'Reading photograph…' : preview ? 'Retake photograph' : 'Open camera'}
+              </button>
+            )}
             {preview ? (
               <button className="btn btn-secondary" type="button" onClick={clear}>
                 Clear photograph
@@ -153,6 +208,51 @@ export function PhotoCapture({
       {message ? <span className="field-error">{message}</span> : null}
     </div>
   );
+}
+
+function prefersNativeCamera() {
+  if (typeof window === 'undefined') return false;
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const webcam = window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+  return mobile || !webcam;
+}
+
+function fileToSquareJpeg(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const side = Math.min(image.naturalWidth, image.naturalHeight);
+        if (side < 2) {
+          reject(new Error('The photograph could not be read.'));
+          return;
+        }
+        const size = 480;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('The photograph could not be read.'));
+          return;
+        }
+        const sx = (image.naturalWidth - side) / 2;
+        const sy = (image.naturalHeight - side) / 2;
+        context.drawImage(image, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      } catch {
+        reject(new Error('The photograph could not be read.'));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('The photograph could not be read.'));
+    };
+    image.src = url;
+  });
 }
 
 function readPhotoGeo(): Promise<PhotoGeo> {
