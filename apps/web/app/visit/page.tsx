@@ -127,8 +127,8 @@ export default function VisitPage() {
     ? {
         name: opened.visitor.name,
         mobile: opened.visitor.mobile,
-        email: opened.visitor.email,
-        personalEmail: opened.visitor.personalEmail ?? '',
+        email: opened.visitor.email || opened.visitor.personalEmail || '',
+        personalEmail: '',
         company: opened.visitor.company,
         ...(opened.visit
           ? {

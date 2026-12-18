@@ -90,9 +90,9 @@ export class SaveRegistrationDto {
   @MaxLength(24, { message: 'Enter a valid mobile number.' })
   mobile: string;
 
-  /** Work / office email. */
+  /** The visitor's mail id. Optional. */
   @IsString()
-  @MaxLength(254, { message: 'Enter a valid work email.' })
+  @MaxLength(254, { message: 'Enter a valid mail id.' })
   email: string;
 
   /** Personal email. Optional. A value, when present, must be an email address. */

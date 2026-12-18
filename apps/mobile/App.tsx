@@ -390,8 +390,8 @@ function RegisterScreen({
         ...current,
         name: data.visitor.name,
         mobile: data.visitor.mobile,
-        email: data.visitor.email,
-        personalEmail: data.visitor.personalEmail ?? '',
+        email: data.visitor.email || data.visitor.personalEmail || '',
+        personalEmail: '',
         company: data.visitor.company,
         ...(data.visit
           ? {
@@ -593,10 +593,7 @@ function RegisterScreen({
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!validMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
     else if (otpRequired && !mobileVerified) next.mobile = 'Verify your mobile number with the code we send.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid work email.';
-    if (form.personalEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.personalEmail.trim())) {
-      next.personalEmail = 'Enter a valid personal email.';
-    }
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid mail id.';
     if (!form.company.trim()) next.company = 'Enter the company.';
     if (!form.locationId) next.locationId = 'Choose a location.';
     if (!form.purposeId) next.purposeId = 'Choose a purpose.';
@@ -634,7 +631,7 @@ function RegisterScreen({
           name: form.name.trim(),
           mobile: form.mobile.trim(),
           email: form.email.trim(),
-          personalEmail: form.personalEmail.trim(),
+          personalEmail: '',
           company: form.company.trim(),
           locationId: form.locationId,
           purposeId: form.purposeId,
@@ -840,21 +837,13 @@ function RegisterScreen({
             </View>
           )
         ) : null}
-        <Field label="Work email" error={errors.email}>
+        <Field label="Mail ID" error={errors.email}>
           <TextInput
             value={form.email}
             onChangeText={(value) => setField('email', value)}
             keyboardType="email-address"
             autoCapitalize="none"
-            style={styles.input}
-          />
-        </Field>
-        <Field label="Personal email" error={errors.personalEmail}>
-          <TextInput
-            value={form.personalEmail}
-            onChangeText={(value) => setField('personalEmail', value)}
-            keyboardType="email-address"
-            autoCapitalize="none"
+            placeholder="name@email.com"
             style={styles.input}
           />
         </Field>

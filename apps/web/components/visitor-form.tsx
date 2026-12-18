@@ -179,10 +179,7 @@ export function VisitorForm({
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
     else if (!mobileVerified) next.mobile = 'Match the SMS code before saving.';
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      next.email = 'Enter a valid work email.';
-    }
-    if (form.personalEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.personalEmail.trim())) {
-      next.personalEmail = 'Enter a valid personal email.';
+      next.email = 'Enter a valid mail id.';
     }
     if (!form.company.trim()) next.company = 'Enter the company.';
     if (!form.locationId) next.locationId = 'Choose a location.';
@@ -211,7 +208,7 @@ export function VisitorForm({
           name: form.name.trim(),
           mobile: form.mobile.trim(),
           email: form.email.trim(),
-          personalEmail: form.personalEmail.trim(),
+          personalEmail: '',
           company: form.company.trim(),
           locationId: form.locationId,
           purposeId: form.purposeId,
@@ -321,20 +318,12 @@ export function VisitorForm({
             }}
           />
         </div>
-        <Field label="Work email" error={fieldErrors.email} hint="Optional.">
+        <Field label="Mail ID" error={fieldErrors.email} hint="Optional.">
           <input
             type="email"
             value={form.email ?? ''}
-            placeholder="Optional"
+            placeholder="name@email.com"
             onChange={(event) => setField('email', event.target.value)}
-          />
-        </Field>
-        <Field label="Personal email" error={fieldErrors.personalEmail}>
-          <input
-            type="email"
-            value={form.personalEmail ?? ''}
-            placeholder="Optional"
-            onChange={(event) => setField('personalEmail', event.target.value)}
           />
         </Field>
         <Field className="span-2" label="Company" required error={fieldErrors.company}>

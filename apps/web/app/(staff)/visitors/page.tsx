@@ -348,8 +348,8 @@ export default function VisitorsPage() {
       ...EMPTY,
       name: row.name ?? '',
       mobile: row.mobile ?? '',
-      email: row.email ?? '',
-      personalEmail: row.personalEmail ?? '',
+      email: row.email || row.personalEmail || '',
+      personalEmail: '',
       company: row.company ?? '',
       purposeId: row.purposeId ?? '',
       customPurpose: row.customPurpose ?? '',
@@ -395,8 +395,8 @@ export default function VisitorsPage() {
       ...current,
       name: suggestion.name,
       mobile: suggestion.mobile ?? '',
-      email: suggestion.email ?? '',
-      personalEmail: suggestion.personalEmail ?? '',
+      email: suggestion.email || suggestion.personalEmail || '',
+      personalEmail: '',
       company: suggestion.company ?? '',
     }));
     setFieldErrors((current) => ({
@@ -450,10 +450,7 @@ export default function VisitorsPage() {
     const next: Record<string, string> = {};
     if (!form.name.trim()) next.name = 'Enter the visitor name.';
     if (!isValidMobile(form.mobile)) next.mobile = 'Enter a valid mobile number.';
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid work email.';
-    if (form.personalEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.personalEmail.trim())) {
-      next.personalEmail = 'Enter a valid personal email.';
-    }
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid mail id.';
     if (!form.company.trim()) next.company = 'Enter the company.';
     if (!locationId) next.locationId = 'Choose a location.';
     if (!form.purposeId) next.purposeId = 'Choose a purpose.';
@@ -476,7 +473,7 @@ export default function VisitorsPage() {
         name: form.name.trim(),
         mobile: form.mobile.trim(),
         email: form.email.trim(),
-        personalEmail: form.personalEmail.trim(),
+        personalEmail: '',
         company: form.company.trim(),
         locationId,
         purposeId: form.purposeId,
@@ -740,8 +737,8 @@ export default function VisitorsPage() {
                       ...current,
                       name: visitor.name ?? '',
                       mobile: visitor.mobile ?? '',
-                      email: visitor.email ?? '',
-                      personalEmail: visitor.personalEmail ?? '',
+                      email: visitor.email || visitor.personalEmail || '',
+                      personalEmail: '',
                       company: visitor.company ?? '',
                     }));
                     setPhoto('');
@@ -784,23 +781,14 @@ export default function VisitorsPage() {
             onChange={(value) => setField('mobile', value)}
           />
           <label className="field">
-            <span>Work email</span>
+            <span>Mail ID</span>
             <input
               type="email"
               value={form.email ?? ''}
-              placeholder="Optional"
+              placeholder="name@email.com"
               onChange={(event) => setField('email', event.target.value)}
             />
             {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
-          </label>
-          <label className="field">
-            <span>Personal email</span>
-            <input
-              type="email"
-              value={form.personalEmail ?? ''}
-              onChange={(event) => setField('personalEmail', event.target.value)}
-            />
-            {fieldErrors.personalEmail ? <span className="field-error">{fieldErrors.personalEmail}</span> : null}
           </label>
           <label className="field span-2">
             <span>Company</span>

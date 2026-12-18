@@ -922,7 +922,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final name = TextEditingController();
   final mobile = TextEditingController();
   final email = TextEditingController();
-  final personalEmail = TextEditingController();
   final company = TextEditingController();
   final hostQuery = TextEditingController();
   final customPurpose = TextEditingController();
@@ -977,8 +976,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       name.text = '${visitor['name'] ?? ''}';
       mobile.text = '${visitor['mobile'] ?? ''}';
       _applyStoredMobile(mobile.text);
-      email.text = '${visitor['email'] ?? ''}';
-      personalEmail.text = '${visitor['personalEmail'] ?? ''}';
+      final storedMail = '${visitor['email'] ?? ''}'.trim().isNotEmpty ? '${visitor['email']}' : '${visitor['personalEmail'] ?? ''}';
+      email.text = storedMail;
       company.text = '${visitor['company'] ?? ''}';
       if (visit != null && '${visit['locationId'] ?? ''}' == locationId) {
         if (visit['purposeId'] != null) purposeId = '${visit['purposeId']}';
@@ -991,7 +990,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     otp.addListener(_dropCodeProof);
     mobile.addListener(_dropMobileProof);
     email.addListener(_dropEmailProof);
-    for (final field in [name, mobile, email, personalEmail, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
       field.addListener(_onFormChanged);
     }
     _load();
@@ -1076,10 +1075,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     otp.removeListener(_dropCodeProof);
     mobile.removeListener(_dropMobileProof);
     email.removeListener(_dropEmailProof);
-    for (final field in [name, mobile, email, personalEmail, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
       field.removeListener(_onFormChanged);
     }
-    for (final field in [name, mobile, email, personalEmail, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
+    for (final field in [name, mobile, email, company, hostQuery, customPurpose, remarks, proofNumber, proofName, otp]) {
       field.dispose();
     }
     for (final member in members) {
@@ -1373,8 +1372,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() {
       name.text = '${row['name'] ?? name.text}';
       if ('${row['mobile'] ?? ''}'.isNotEmpty) mobile.text = '${row['mobile']}';
-      if ('${row['email'] ?? ''}'.isNotEmpty) email.text = '${row['email']}';
-      if ('${row['personalEmail'] ?? ''}'.isNotEmpty) personalEmail.text = '${row['personalEmail']}';
+      final storedMail = '${row['email'] ?? ''}'.trim().isNotEmpty ? '${row['email']}' : '${row['personalEmail'] ?? ''}';
+      if (storedMail.trim().isNotEmpty) email.text = storedMail;
       if ('${row['company'] ?? ''}'.isNotEmpty) company.text = '${row['company']}';
       faceNote = 'Details filled from the strong match. Check them before saving.';
     });
@@ -1390,8 +1389,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!widget.staff && (mobileProof == null || mobileProof!.isEmpty || !RegExp(r'^\d{6}$').hasMatch(otp.text.trim()))) {
       return _foreignMobile ? 'Match the email code before saving.' : 'Match the SMS code before saving.';
     }
-    if (!_email.hasMatch(email.text.trim())) return 'Enter a valid work email.';
-    if (!_email.hasMatch(personalEmail.text.trim())) return 'Enter a valid personal email.';
+    if (email.text.trim().isNotEmpty && !_email.hasMatch(email.text.trim())) return 'Enter a valid mail id.';
     if (company.text.trim().isEmpty) return 'Enter the company.';
     return null;
   }
@@ -1460,7 +1458,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       'name': name.text.trim(),
       'mobile': submitMobile(leadDial, mobile.text),
       'email': email.text.trim(),
-      'personalEmail': personalEmail.text.trim(),
+      'personalEmail': '',
       'company': company.text.trim(),
       'locationId': locationId,
       'purposeId': purposeId,
@@ -1552,8 +1550,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   bool get _nameOk => name.text.trim().length > 1;
   bool get _mobileOk => mobileError(leadDial, mobile.text) == null;
-  bool get _workOk => _email.hasMatch(email.text.trim());
-  bool get _personalOk => _email.hasMatch(personalEmail.text.trim());
+  bool get _mailOk => email.text.trim().isEmpty || _email.hasMatch(email.text.trim());
   bool get _companyOk => company.text.trim().isNotEmpty;
   bool get _photoOk => photoData != null && latitude != null && longitude != null;
   bool get _proofNumberOk => proofNumber.text.trim().length >= 4 && !looksLikeAadhaar(proofNumber.text);
@@ -1562,7 +1559,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   double get _progress {
     final checks = [
-      _nameOk, _mobileOk, _workOk, _personalOk, _companyOk, _photoOk, _idPhotoOk, _proofNumberOk, _proofNameOk,
+      _nameOk, _mobileOk, _mailOk, _companyOk, _photoOk, _idPhotoOk, _proofNumberOk, _proofNameOk,
       (purposeId ?? '').isNotEmpty, (hostId ?? '').isNotEmpty, remarks.text.trim().isNotEmpty, (signature ?? '').isNotEmpty, privacy,
     ];
     return checks.where((ok) => ok).length / checks.length;
@@ -1763,9 +1760,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
             ],
             const SizedBox(height: 14),
-            TextField(controller: email, decoration: regField('Work email', Icons.mail_outline, valid: _workOk), keyboardType: TextInputType.emailAddress),
-            const SizedBox(height: 14),
-            TextField(controller: personalEmail, decoration: regField('Personal email', Icons.alternate_email, valid: _personalOk), keyboardType: TextInputType.emailAddress),
+            TextField(controller: email, decoration: regField('Mail ID', Icons.mail_outline, valid: _mailOk), keyboardType: TextInputType.emailAddress),
             const SizedBox(height: 14),
             TextField(controller: company, decoration: regField('Company', Icons.business_outlined, valid: _companyOk), textCapitalization: TextCapitalization.words),
             const SizedBox(height: 16),

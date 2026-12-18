@@ -425,7 +425,7 @@ export class VisitorsService {
     const mobile = normalizeMobile(input.mobile);
     if (!mobile) throw new BadRequestException('Enter a valid mobile number.');
     const email = input.email.trim().toLowerCase();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid work email.');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid mail id.');
     const personalEmail = (input.personalEmail ?? '').trim().toLowerCase();
     if (personalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)) {
       throw new BadRequestException('Enter a valid personal email.');

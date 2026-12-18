@@ -119,7 +119,7 @@ export function GroupMembers({
             onChange={(value) => update(index, { mobile: value })}
           />
           <label className="field">
-            <span>Email (optional)</span>
+            <span>Mail ID</span>
             <input
               type="email"
               value={member.email}
