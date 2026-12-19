@@ -73,7 +73,7 @@ export class VisitorsController {
 
   /**
    * Desk OCR: upload ID image, Unfyd extracts fields. Does not save the registration.
-   * Temp file is served at GET ocr-temp/:id — point UNFYD_PUBLIC_BASE_URL (ngrok) at this API.
+   * Temp file is served at GET ocr-temp/:id — point UNFYD_PUBLIC_BASE_URL at this API, or at the website plus /backend.
    */
   @Post('ocr')
   @Permissions('visitors.create')

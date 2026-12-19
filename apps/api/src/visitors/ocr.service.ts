@@ -24,7 +24,8 @@ type TempFile = { path: string; type: string; expires: number };
 
 /**
  * Calls Unfyd ExtractData for visitor ID proofs.
- * Unfyd fetches the image from UNFYD_PUBLIC_BASE_URL, the public https API origin.
+ * Unfyd fetches the image from UNFYD_PUBLIC_BASE_URL.
+ * That value is the public https API origin, or that origin plus /backend when the website is the only public host.
  * Restart the API after that origin changes.
  * A laptop can use ngrok or Cloudflare to that origin. The temp file stays for 15 minutes.
  */
@@ -43,7 +44,7 @@ export class OcrService {
     const publicBase = (this.config.get<string>('UNFYD_PUBLIC_BASE_URL') ?? '').trim().replace(/\/+$/, '');
     if (!isPublicApiOrigin(publicBase)) {
       throw new ServiceUnavailableException(
-        'OCR is not configured. Set UNFYD_PUBLIC_BASE_URL to the public https API origin, with no path.',
+        'OCR is not configured. Set UNFYD_PUBLIC_BASE_URL to the public https API origin, or that origin plus /backend.',
       );
     }
 
@@ -209,14 +210,16 @@ export class OcrService {
   }
 }
 
-function isPublicApiOrigin(value: string) {
+/** Public https API origin, or that origin plus /backend for a site that proxies the API. */
+export function isPublicApiOrigin(value: string) {
   try {
     const url = new URL(value);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
     return (
       url.protocol === 'https:' &&
       !url.username &&
       !url.password &&
-      (url.pathname === '/' || url.pathname === '') &&
+      (path === '/' || path === '/backend') &&
       !url.search &&
       !url.hash
     );

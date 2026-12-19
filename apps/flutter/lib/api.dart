@@ -10,14 +10,16 @@ import 'http_client.dart' if (dart.library.html) 'http_client_web.dart';
 const serverKey = 'viman.apiBase';
 const sessionKey = 'viman.session';
 const suggestedServer = 'http://127.0.0.1:4000';
+const hostedDeskHost = 'viman.refexone.com';
 
-/// `--dart-define=API_BASE` when it is an http(s) origin with no path.
+/// `--dart-define=API_BASE` for an http(s) origin, or that origin plus `/backend`.
 String? compileTimeApiBase() {
   const defined = String.fromEnvironment('API_BASE');
   return normalizeApiOrigin(defined);
 }
 
-/// An http(s) origin with a host and no path, query, or fragment. A trailing slash is allowed.
+/// An http(s) origin, or that origin plus `/backend`. No query or fragment.
+/// The hosted desk uses the website plus `/backend`, because the phone cannot open port 4000.
 String? normalizeApiOrigin(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
@@ -26,9 +28,14 @@ String? normalizeApiOrigin(String raw) {
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
   if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
   if (uri.hasQuery || uri.fragment.isNotEmpty) return null;
-  if (uri.path.isNotEmpty && uri.path != '/') return null;
+  final path = uri.path.replaceAll(RegExp(r'/+$'), '');
+  if (path.isNotEmpty && path != '/backend') return null;
+  final host = uri.host.toLowerCase();
   final port = uri.hasPort ? ':${uri.port}' : '';
-  return '${uri.scheme}://${uri.host}$port';
+  if (path.isEmpty && uri.scheme == 'https' && host == hostedDeskHost) {
+    return 'https://$hostedDeskHost/backend';
+  }
+  return '${uri.scheme}://$host$port$path';
 }
 
 bool isApiOrigin(String raw) => normalizeApiOrigin(raw) != null;

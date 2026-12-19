@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { encode } from 'jpeg-js';
-import { OcrService } from './ocr.service';
+import { isPublicApiOrigin, OcrService } from './ocr.service';
 
 const dir = join(process.cwd(), 'uploads', 'ocr-temp');
 
@@ -66,6 +66,15 @@ describe('OCR configuration', () => {
       after.filter((name) => !before.has(name)),
       [],
     );
+  });
+
+  it('accepts a public https API origin, or that origin plus /backend', () => {
+    assert.equal(isPublicApiOrigin('https://api.example.com'), true);
+    assert.equal(isPublicApiOrigin('https://viman.refexone.com/backend'), true);
+    assert.equal(isPublicApiOrigin('https://viman.refexone.com'), true);
+    assert.equal(isPublicApiOrigin('https://viman.refexone.com/backend/'), true);
+    assert.equal(isPublicApiOrigin('http://10.0.0.8:4000'), false);
+    assert.equal(isPublicApiOrigin('https://viman.refexone.com/api'), false);
   });
 });
 

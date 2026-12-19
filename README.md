@@ -2,7 +2,7 @@
 
 Staff desk and visitor registration for Refex. Sign-in uses the account role: admin sees every location, reception uses the desk, and a visitor account stays on registration for its site.
 
-The website talks to the API through `/backend`. The Flutter APK calls the API origin directly and does not use `/backend`. The API checks permissions on every route.
+The website talks to the API through `/backend`. A laptop Flutter build can call the API origin directly. The hosted APK uses the website plus `/backend`, so a phone does not need port 4000. The API checks permissions on every route.
 
 ## First time
 
@@ -44,7 +44,7 @@ One Linux server runs a single API process and the Next.js site. OCR temp files 
 2. From the repo root: `npm install`, `npm run db:migrate`, `npm run db:seed`.
 3. `npm run build -w @viman/api` and `npm run build -w @viman/web`.
 4. Start the API once with `npm run start -w @viman/api` (port `API_PORT`, default 4000, on this machine). Start the site with `npm run start -w @viman/web`.
-5. Terminate TLS on the proxy. On this machine the site proxies `/backend` to `http://127.0.0.1:4000`. In Docker that target is `http://api:4000`. Allow a 12 MB request body and proxy read timeouts above 70 seconds so ID OCR can finish. Set `WEB_ORIGIN` and `PUBLIC_WEB_ORIGIN` to the public website origin. Set `UNFYD_PUBLIC_BASE_URL` to the public https API origin with no path, and make sure Unfyd can GET that origin.
+5. Terminate TLS on the proxy. On this machine the site proxies `/backend` to `http://127.0.0.1:4000`. In Docker that target is `http://api:4000`. Allow a 12 MB request body and proxy read timeouts above 70 seconds so ID OCR can finish. Set `WEB_ORIGIN` and `PUBLIC_WEB_ORIGIN` to the public website origin. Set `UNFYD_PUBLIC_BASE_URL` to the public https API origin, or to `https://viman.refexone.com/backend` when the website is the only public host, and make sure Unfyd can GET that origin.
 
 ## Docker
 
@@ -58,7 +58,7 @@ This starts MySQL, one API container, and the website. The API runs the MySQL mi
 6. After a phone can open the API, build the release APK. It is debug-signed for sideload:
 
 ```
-cd apps/flutter && flutter pub get && flutter build apk --release --dart-define=API_BASE=https://api.example.com
+cd apps/flutter && flutter pub get && flutter build apk --release --dart-define=API_BASE=https://viman.refexone.com/backend
 ```
 
 The file is `apps/flutter/build/app/outputs/flutter-apk/app-release.apk`. Copy it later to `apps/web/public/viman.apk`, which the site serves at `/viman.apk`. If that file is absent, the site returns a short plain message that the APK has not been published. Do not commit the APK.

@@ -22,9 +22,11 @@ Viman sends **one** document type per upload. Staff confirm number + name before
 | `BotId` | Must match the bot that owns these document configs |
 | `InteractionId` | Sent unchanged as `${{custom}}InteractionID$` |
 | `DocumentType` | **Exact string** — must match Unfyd Document Configuration names below |
-| `Documents[0]` | Public HTTPS URL Unfyd can GET (JPG / PNG / PDF). The file is deleted when Unfyd responds. A file still on disk is served for 15 minutes if the in-memory entry is gone. Older leftovers are removed. |
+| `Documents[0]` | Public HTTPS URL Unfyd can GET (JPG / PNG / PDF). Direct API: `https://<api-host>/visitor-registrations/ocr-temp/<uuid>`. Hosted website: `https://viman.refexone.com/backend/visitor-registrations/ocr-temp/<uuid>`. The file is deleted when Unfyd responds. A file still on disk is served for 15 minutes if the in-memory entry is gone. Older leftovers are removed. |
 
-`UNFYD_PUBLIC_BASE_URL` is the hosted public https API origin, with no path. Unfyd must be able to GET `{UNFYD_PUBLIC_BASE_URL}/visitor-registrations/ocr-temp/<id>`. Restart the API after changing it.
+`UNFYD_PUBLIC_BASE_URL` is the hosted public https API origin, or that origin plus `/backend` when the website is the only public host. Unfyd must be able to GET `{UNFYD_PUBLIC_BASE_URL}/visitor-registrations/ocr-temp/<id>`. Restart the API after changing it.
+
+When the desk is `https://viman.refexone.com`, set `UNFYD_PUBLIC_BASE_URL=https://viman.refexone.com/backend`. The website proxies `/backend` to the API. `https://viman.refexone.com/visitor-registrations/ocr-temp/<id>` is a website 404.
 
 On a laptop only, use ngrok or Cloudflare to tunnel port 4000 (the API, not the web app) and set `UNFYD_PUBLIC_BASE_URL` to that HTTPS origin.
 
@@ -74,7 +76,7 @@ Root `.env` (see `.env.example`):
 ```env
 UNFYD_OCR_BASE_URL=https://refex-uat.unfyd.com/unfyd-prism
 UNFYD_OCR_BOT_ID=
-UNFYD_PUBLIC_BASE_URL=
+UNFYD_PUBLIC_BASE_URL=https://viman.refexone.com/backend
 ID_PROOF_ENCRYPTION_KEY=
 ```
 
@@ -82,7 +84,7 @@ ID_PROOF_ENCRYPTION_KEY=
 | --- | --- |
 | `UNFYD_OCR_BASE_URL` | Prism host (no trailing slash) |
 | `UNFYD_OCR_BOT_ID` | Bot id for ExtractData |
-| `UNFYD_PUBLIC_BASE_URL` | Public https API origin, no path. Unfyd downloads the upload from here. Laptop-only: ngrok or Cloudflare. |
+| `UNFYD_PUBLIC_BASE_URL` | Public https API origin, or that origin plus `/backend`. Unfyd downloads the upload from here. Hosted site: `https://viman.refexone.com/backend`. Laptop-only: ngrok or Cloudflare. |
 | `ID_PROOF_ENCRYPTION_KEY` | Encrypts stored proof number + proof name after save (optional until go-live) |
 
 ## How to verify Unfyd is feeding correctly

@@ -130,7 +130,7 @@ Set a reachable web origin so desk QR codes work without ngrok or opening the de
 - `PUBLIC_WEB_ORIGIN` — preferred QR host (e.g. `http://10.5.7.225:3000` or `https://visitors.company.com`)
 - or non-localhost `WEB_ORIGIN` — used for CORS and, when public, for the QR
 
-Phones open `/register?location=…` on that host. The website calls the API through Next `/backend`. The Flutter APK calls the API origin directly and does not use `/backend`.
+Phones open `/register?location=…` on that host. The website calls the API through Next `/backend`. A laptop Flutter build can call the API origin directly. The hosted APK uses `https://viman.refexone.com/backend`.
 
 ## Unfyd ID proof OCR
 
@@ -138,7 +138,7 @@ Desk Visitors uploads exactly one of Driving Licence, PAN Card, or Election Vote
 
 - `UNFYD_OCR_BASE_URL` — default live prism host
 - `UNFYD_OCR_BOT_ID`
-- `UNFYD_PUBLIC_BASE_URL` — public https API origin, no path. Unfyd must be able to GET it. ngrok or Cloudflare is laptop-only.
+- `UNFYD_PUBLIC_BASE_URL` — public https API origin, or that origin plus `/backend`. Unfyd must be able to GET it. Hosted site: `https://viman.refexone.com/backend`. ngrok or Cloudflare is laptop-only.
 
 **Unfyd Document Configuration checklist (exact names + primary fields):** see [`docs/unfyd-ocr-setup.md`](unfyd-ocr-setup.md). Hand that file to whoever configures the bot / ExtractData entities.
 

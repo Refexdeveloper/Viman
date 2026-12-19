@@ -327,11 +327,11 @@ Permission: `visitors.create`. Header `X-Viman-Request: 1`.
 
 Body `{ "documentType": "DRIVING LICENCE" | "PAN" | "VOTER ID", "image": "data:image/jpeg;base64,..." }` (PNG and PDF also accepted, max 8 MB). Calls Unfyd `ExtractData`, returns mapped `idProofType`, `idProofNumber`, and `name` for the desk form. Does not save the registration and does not return the raw Unfyd payload. If nothing maps, `message` includes the Unfyd key names (not the values).
 
-Env: `UNFYD_OCR_BASE_URL` (default live Unfyd prism), `UNFYD_OCR_BOT_ID`, `UNFYD_PUBLIC_BASE_URL` (public https API origin, no path). That origin is the normal case: Unfyd must be able to GET it. On a laptop only, ngrok or Cloudflare can expose port 4000. Restart the API after changing the origin. The temp file is deleted when Unfyd responds.
+Env: `UNFYD_OCR_BASE_URL` (default live Unfyd prism), `UNFYD_OCR_BOT_ID`, `UNFYD_PUBLIC_BASE_URL` (public https API origin, or that origin plus `/backend`). Unfyd must be able to GET `{UNFYD_PUBLIC_BASE_URL}/visitor-registrations/ocr-temp/<id>`. When the website is the only public host, use `https://viman.refexone.com/backend`. On a laptop only, ngrok or Cloudflare can expose port 4000. Restart the API after changing the origin. The temp file is deleted when Unfyd responds.
 
 ## GET /visitor-registrations/ocr-temp/:id
 
-Public. Serves `uploads/ocr-temp/<uuid>.jpg`, `.png`, or `.pdf`. A file is served when the in-memory entry is gone, the file exists, and it is younger than 15 minutes. The file is removed when ExtractData returns. Older files are deleted.
+Public. Serves `uploads/ocr-temp/<uuid>.jpg`, `.png`, or `.pdf`. A file is served when the in-memory entry is gone, the file exists, and it is younger than 15 minutes. The file is removed when ExtractData returns. Older files are deleted. On the hosted website this file is reached at `/backend/visitor-registrations/ocr-temp/:id`.
 
 ## POST /visitor-registrations/:id/pass
 
