@@ -938,6 +938,7 @@ export class VisitorsService {
       name: row.visitor.name,
       company: row.visitor.company,
       mobile: row.visitor.mobile,
+      email: row.visitor.email || row.visitor.personalEmail || '',
       hostName: personName(row.host.firstName, row.host.lastName),
       departmentName: row.host.departmentName,
       purpose: row.purpose.isOther ? row.customPurpose : row.purpose.name,

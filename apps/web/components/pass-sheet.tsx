@@ -9,11 +9,13 @@ export type PassPreview = {
   name: string;
   company: string;
   mobile: string;
+  /** Work email, or personal email when work email is empty. Printed on the visitor card. */
+  email?: string;
   hostName: string;
   departmentName: string;
   purpose: string;
   visitDate: string;
-  /** Arrival time, HH:mm. Printed on the label. Hidden on screen. */
+  /** Arrival time, HH:mm. Printed on the card. Hidden on screen. */
   arrivalTime?: string;
   validUntil: string;
   locationName: string;
@@ -111,6 +113,24 @@ function PassCard({ pass, photoSrc, signatureSrc }: PassEntry) {
           </div>
         ) : null}
       </dl>
+      <div className="pass-print" aria-hidden="true">
+        <img className="pass-print-logo" src={LOGO_SRC} alt="Refex One" />
+        {photoSrc ? <img className="pass-print-photo" src={photoSrc} alt="" /> : null}
+        <p className="pass-print-heading">Visitor Details:</p>
+        <p>{pass.name}</p>
+        <p>{formatMobile(pass.mobile)}</p>
+        {pass.email ? <p>{pass.email}</p> : null}
+        <p className="pass-print-heading">Host Details:</p>
+        <p>Host: {pass.hostName}</p>
+        <p>Date: {pass.visitDate}</p>
+        {pass.arrivalTime ? <p>Time: {formatTime(pass.arrivalTime)}</p> : null}
+        <p>Check Out Token: {pass.registrationNo}</p>
+        <p className="pass-print-footer">
+          Please Return the Card to the Admin
+          <br />
+          When Returning
+        </p>
+      </div>
     </article>
   );
 }

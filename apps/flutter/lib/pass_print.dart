@@ -8,23 +8,31 @@ import 'package:printing/printing.dart';
 /// Opens the system print dialog for one visitor pass.
 Future<void> printVisitorPass(Map pass) => printVisitorPasses([pass]);
 
-/// One printed page per visitor, in a single print job.
-/// The page size is the paper the printer (or the print dialog) selected, so the
-/// same card prints on A4, Letter, and label printers.
+/// Brother QL-820NWB 54 mm continuous paper (DK-N55224): 54 mm wide × 90 mm long.
+final PdfPageFormat visitorCard = PdfPageFormat(
+  54 * PdfPageFormat.mm,
+  90 * PdfPageFormat.mm,
+  marginLeft: 2 * PdfPageFormat.mm,
+  marginRight: 2 * PdfPageFormat.mm,
+  marginTop: 2 * PdfPageFormat.mm,
+  marginBottom: 2 * PdfPageFormat.mm,
+);
+
+/// One 54 mm visitor card per visitor, in a single print job.
 Future<void> printVisitorPasses(List<Map> passes) async {
   if (passes.isEmpty) return;
   final logoBytes = (await rootBundle.load('assets/refexone-logo.png')).buffer.asUint8List();
   final title = passes.length == 1 ? 'Viman ${passes.first['registrationNo'] ?? 'pass'}' : 'Viman ${passes.length} passes';
   await Printing.layoutPdf(
     name: title,
+    format: visitorCard,
+    dynamicLayout: false,
     onLayout: (format) async {
-      final page = format.width > 120 && format.height > 120 ? format : PdfPageFormat.a4;
       final doc = pw.Document();
       for (final pass in passes) {
         doc.addPage(
           pw.Page(
-            pageFormat: page,
-            margin: const pw.EdgeInsets.all(28),
+            pageFormat: visitorCard,
             build: (context) => _passBody(pass, logoBytes),
           ),
         );
@@ -36,51 +44,54 @@ Future<void> printVisitorPasses(List<Map> passes) async {
 
 pw.Widget _passBody(Map pass, Uint8List logoBytes) {
   final photo = imageBytes(photoBytesOfPass(pass));
-  final signature = imageBytes(signatureBytesOfPass(pass));
-  final qr = imageBytes(qrBytesOf(pass));
-  return pw.Center(
-    child: pw.Container(
-      width: 320,
-      padding: const pw.EdgeInsets.all(16),
-      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColor.fromInt(0xFFCBD5E1), width: 1)),
-      child: pw.Column(
-        mainAxisSize: pw.MainAxisSize.min,
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          pw.Image(pw.MemoryImage(logoBytes), width: 140),
-          pw.SizedBox(height: 12),
-          pw.Text(
-            'VISITOR PASS',
-            style: pw.TextStyle(fontSize: 12, letterSpacing: 1.2, color: PdfColor.fromInt(0xFF0C6E75), fontWeight: pw.FontWeight.bold),
-          ),
-          if (photo != null) ...[
-            pw.SizedBox(height: 12),
-            pw.ClipRRect(
-              horizontalRadius: 8,
-              verticalRadius: 8,
-              child: pw.Image(pw.MemoryImage(photo), width: 130, height: 150, fit: pw.BoxFit.cover),
-            ),
-          ],
-          pw.SizedBox(height: 8),
-          pw.Text('${pass['name'] ?? ''}', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
-          pw.Text('Visitor ID: ${pass['registrationNo'] ?? ''}'),
-          pw.SizedBox(height: 10),
-          pw.Text('${pass['company'] ?? ''}', textAlign: pw.TextAlign.center),
-          pw.Text('${pass['purpose'] ?? ''}', textAlign: pw.TextAlign.center),
-          pw.Text('${pass['hostName'] ?? ''} · ${pass['departmentName'] ?? ''}', textAlign: pw.TextAlign.center),
-          pw.Text('${pass['visitDate'] ?? ''} · ${pass['locationName'] ?? ''}', textAlign: pw.TextAlign.center),
-          if (qr != null) ...[
-            pw.SizedBox(height: 12),
-            pw.Image(pw.MemoryImage(qr), width: 96, height: 96),
-          ],
-          if (signature != null) ...[
-            pw.SizedBox(height: 12),
-            pw.Text('Signature', style: pw.TextStyle(fontSize: 10, color: PdfColor.fromInt(0xFF64748B))),
-            pw.SizedBox(height: 4),
-            pw.Image(pw.MemoryImage(signature), height: 56),
-          ],
+  final body = pw.TextStyle(fontSize: 8.5, color: PdfColors.black);
+  final heading = pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.black);
+  final footer = pw.TextStyle(fontSize: 7.5, fontStyle: pw.FontStyle.italic, color: PdfColors.black);
+  final email = '${pass['email'] ?? ''}'.trim();
+  final time = '${pass['arrivalTime'] ?? ''}'.trim();
+  return pw.Container(
+    width: double.infinity,
+    height: double.infinity,
+    padding: const pw.EdgeInsets.fromLTRB(4.5, 6, 4.5, 5.5),
+    decoration: pw.BoxDecoration(
+      color: PdfColors.white,
+      border: pw.Border.all(color: PdfColors.black, width: 0.8),
+      borderRadius: pw.BorderRadius.circular(6),
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children: [
+        pw.Image(pw.MemoryImage(logoBytes), height: 20),
+        if (photo != null) ...[
+          pw.SizedBox(height: 4.5),
+          pw.Image(pw.MemoryImage(photo), width: 45, height: 45, fit: pw.BoxFit.cover),
         ],
-      ),
+        pw.SizedBox(height: 5),
+        pw.Text('Visitor Details:', style: heading, textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text('${pass['name'] ?? ''}', style: body, textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text('${pass['mobile'] ?? ''}', style: body, textAlign: pw.TextAlign.center),
+        if (email.isNotEmpty && email != 'null') ...[
+          pw.SizedBox(height: 2),
+          pw.Text(email, style: body, textAlign: pw.TextAlign.center),
+        ],
+        pw.SizedBox(height: 5),
+        pw.Text('Host Details:', style: heading, textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text('Host: ${pass['hostName'] ?? ''}', style: body, textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text('Date: ${pass['visitDate'] ?? ''}', style: body, textAlign: pw.TextAlign.center),
+        if (time.isNotEmpty && time != 'null') ...[
+          pw.SizedBox(height: 2),
+          pw.Text('Time: $time', style: body, textAlign: pw.TextAlign.center),
+        ],
+        pw.SizedBox(height: 2),
+        pw.Text('Check Out Token: ${pass['registrationNo'] ?? ''}', style: body, textAlign: pw.TextAlign.center),
+        pw.Spacer(),
+        pw.Text('Please Return the Card to the Admin', style: footer, textAlign: pw.TextAlign.center),
+        pw.Text('When Returning', style: footer, textAlign: pw.TextAlign.center),
+      ],
     ),
   );
 }

@@ -79,6 +79,7 @@ type Pass = {
   name: string;
   company: string;
   mobile: string;
+  email?: string;
   hostName: string;
   departmentName: string;
   purpose: string;
@@ -1073,10 +1074,10 @@ function PassScreen({ items, onAgain }: { items: PassItem[]; onAgain: () => void
     try {
       await Print.printAsync({
         html: visitorIdsHtml(items),
-        width: 176,
-        height: 82,
-        orientation: Print.Orientation.landscape,
-        margins: { left: 4, top: 3, right: 4, bottom: 3 },
+        width: 153,
+        height: 255,
+        orientation: Print.Orientation.portrait,
+        margins: { left: 6, top: 6, right: 6, bottom: 6 },
       });
     } catch {
       setPrintError('This phone could not open printing.');
@@ -1288,36 +1289,27 @@ function nowTime() {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-/** One visitor ID per 62 mm × 29 mm small address label. */
+/** One visitor card per 54 mm × 90 mm page on Brother DK-N55224 paper. */
 function visitorIdsHtml(items: PassItem[]) {
   const pages = items
     .map(({ pass, photo }, index) => {
       const picture = photo ? `<img class="photo" src="${photo}" alt="" />` : '';
+      const email = pass.email ? `<p>${escapeHtml(pass.email)}</p>` : '';
+      const time = pass.arrivalTime ? `<p>Time: ${escapeHtml(formatTime(pass.arrivalTime))}</p>` : '';
       const breakBefore = index > 0 ? 'page-break-before:always;break-before:page;' : '';
-      const row = (label: string, value: string) =>
-        `<tr><td class="label">${label}</td><td class="value">${escapeHtml(value)}</td></tr>`;
-      const time = pass.arrivalTime ? row('Time', formatTime(pass.arrivalTime)) : '';
       return `<section style="${breakBefore}">
-    <div class="head">
-      <img class="logo" src="${LOGO_DATA_URL}" alt="Refex One" />
-      <p class="title">VISITOR PASS</p>
-    </div>
-    <div class="row">
-      ${picture}
-      <div class="text">
-        <h1>${escapeHtml(pass.name.toUpperCase())}</h1>
-        <p class="id">Visitor ID: ${escapeHtml(pass.registrationNo)}</p>
-        <table>
-          ${row('Company', pass.company)}
-          ${row('Mobile', formatMobile(pass.mobile))}
-          ${row('Purpose', pass.purpose)}
-          ${row('Host', pass.hostName)}
-          ${row('Department', pass.departmentName || '-')}
-          ${row('Date', formatDay(pass.visitDate))}
-          ${time}
-        </table>
-      </div>
-    </div>
+    <img class="logo" src="${LOGO_DATA_URL}" alt="Refex One" />
+    ${picture}
+    <p class="heading">Visitor Details:</p>
+    <p>${escapeHtml(pass.name)}</p>
+    <p>${escapeHtml(formatMobile(pass.mobile))}</p>
+    ${email}
+    <p class="heading">Host Details:</p>
+    <p>Host: ${escapeHtml(pass.hostName)}</p>
+    <p>Date: ${escapeHtml(pass.visitDate)}</p>
+    ${time}
+    <p>Check Out Token: ${escapeHtml(pass.registrationNo)}</p>
+    <p class="footer">Please Return the Card to the Admin<br />When Returning</p>
   </section>`;
     })
     .join('\n');
@@ -1326,28 +1318,27 @@ function visitorIdsHtml(items: PassItem[]) {
   <head>
     <meta charset="utf-8" />
     <style>
-      @page { size: 62mm 29mm; margin: 1mm 1.5mm; }
-      body { font-family: sans-serif; color: #000; margin: 0; }
-      section { width: 59mm; height: 27mm; overflow: hidden; }
-      .head { display: flex; align-items: center; gap: 2mm; height: 3.5mm; }
-      .logo { height: 3.2mm; width: auto; }
-      .title { margin: 0; font-size: 7pt; font-weight: 700; letter-spacing: 0.08em; }
-      .row { display: flex; gap: 1.5mm; margin-top: 0.4mm; }
-      .photo { width: 14mm; height: 16mm; object-fit: cover; }
-      .text { flex: 1; min-width: 0; text-align: left; }
-      h1 {
-        font-size: 8pt;
-        line-height: 1.1;
-        margin: 0;
-        white-space: nowrap;
+      @page { size: 54mm 90mm; margin: 2mm; }
+      body { font-family: sans-serif; color: #000; margin: 0; background: #fff; }
+      section {
+        width: 50mm;
+        height: 86mm;
+        box-sizing: border-box;
+        margin: 0 auto;
+        padding: 2.2mm 1.6mm 2mm;
+        border: 0.3mm solid #111;
+        border-radius: 2.4mm;
         overflow: hidden;
-        text-overflow: ellipsis;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
       }
-      .id { margin: 0; font-size: 6.5pt; font-weight: 600; }
-      table { width: 100%; border-collapse: collapse; }
-      td { font-size: 6pt; line-height: 1.15; color: #111; padding: 0; }
-      td.label { white-space: nowrap; padding-right: 1mm; }
-      td.value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30mm; }
+      .logo { display: block; height: 7mm; width: auto; max-width: 42mm; }
+      .photo { display: block; width: 16mm; height: 16mm; object-fit: cover; margin: 1.6mm auto 0; background: #111; }
+      p { margin: 0.7mm 0 0; color: #111; font-size: 8.5pt; line-height: 1.2; max-width: 46mm; overflow-wrap: anywhere; }
+      .heading { margin-top: 1.8mm; font-size: 9pt; font-weight: 700; color: #000; }
+      .footer { margin-top: auto; padding-top: 1.6mm; font-size: 7.5pt; font-style: italic; line-height: 1.25; }
     </style>
   </head>
   <body>
