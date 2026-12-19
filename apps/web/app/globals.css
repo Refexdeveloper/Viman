@@ -1318,13 +1318,37 @@ p.location-fixed { padding: 8px 0; }
 @media print {
   /* Brother QL-820NWB 54 mm continuous paper (DK-N55224): 54 mm wide × 90 mm long. */
   @page { size: 54mm 90mm; margin: 2mm; }
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+  }
   .rail, .topbar, .no-print, .menu-btn, .drawer-backdrop { display: none !important; }
-  .shell, .main, .canvas { display: block; height: auto; overflow: visible; background: white; }
+  .shell, .main, .canvas, .visit-shell, .visit-card, .phone-page {
+    display: block;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
+  /* Keep the printed job to the visitor card. Headings and the rest of the page were spilling onto a blank second sheet. */
+  .visit-card:has(.pass-sheet) > :not(.pass-sheet),
+  .canvas:has(.pass-sheet) > :not(.pass-sheet):not(.no-print) { display: none !important; }
+  .canvas > .pass-sheet, .visit-card > .pass-sheet { display: block !important; }
   .pass-sheet { margin: 0; }
   .pass-card {
     width: 50mm;
     max-width: 50mm;
     height: 86mm;
+    max-height: 86mm;
     margin: 0 auto;
     padding: 2.2mm 1.6mm 2mm;
     border: 0.3mm solid #111;
@@ -1336,6 +1360,7 @@ p.location-fixed { padding: 8px 0; }
     overflow: hidden;
     break-inside: avoid;
     page-break-inside: avoid;
+    page-break-after: avoid;
   }
   .pass-sheet .pass-card + .pass-card { margin-top: 0; break-before: page; page-break-before: always; }
   .pass-card > :not(.pass-print) { display: none !important; }

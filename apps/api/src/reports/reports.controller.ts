@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
-import { Request } from 'express';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { AuthUser } from '../common/auth-user';
 import { Permissions } from '../common/decorators';
 import { CurrentUser, clientIp } from '../common/request';
@@ -18,6 +18,15 @@ export class ReportsController {
   @Permissions('reports.view')
   hosts(@Query() query: ReportHostDto, @CurrentUser() actor: AuthUser) {
     return this.reports.hosts(query.q ?? '', actor, query.locationId);
+  }
+
+  @Get('export')
+  @Permissions('reports.view')
+  async exportCsv(@Query() query: ReportQueryDto, @CurrentUser() actor: AuthUser, @Res() res: Response) {
+    const file = await this.reports.exportCsv(query, actor);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.csv);
   }
 
   @Get()

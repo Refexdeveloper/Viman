@@ -42,7 +42,7 @@ Visitor registration, the purpose master, QR passes, and check-in are in place. 
 - A visitor can scan the desk QR and choose the VIMAN app or the phone browser form. The browser form creates the same registration.
 - The visitor entrance at `/visit` is separate from staff sign-in. A new visitor uses the registration form. A returning visitor searches by name or mobile number; typing a full mobile unlocks their saved details in one step. Staff can look up a returning visitor the same way on the Visitors page. The mobile app has the same New / Returning choice.
 - Before save, every registration (desk, browser, and mobile) requires the visitor to tick agreement to the Privacy Notice & Terms and Conditions. The Save button stays disabled until it is checked, and the API refuses a save without it. The full notice is at `/privacy`.
-- Reports filter visits by date, purpose, host, and status.
+- Reports filter visits by date, purpose, host, and status. The Reports page can download those visits as a CSV file.
 - Host approval is a system setting, off by default. While it is on, a host confirms or rejects a visit before check-in.
 
 Locations, group registration, and the Refex One logo are in place.

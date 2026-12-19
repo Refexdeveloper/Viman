@@ -54,6 +54,57 @@ export class ReportsService {
     };
   }
 
+  /** All matching visits for the same filters as the report list, as a CSV file. */
+  async exportCsv(query: ReportQueryDto, actor: AuthUser) {
+    const { from, to } = reportRange(query.from, query.to);
+    const locationId = await this.locations.scope(actor, query.locationId);
+    const where = reportWhere(query, from, to, locationId);
+    const rows = await this.prisma.visitorRegistration.findMany({
+      where,
+      include: reportInclude,
+      orderBy: [{ visitDate: 'desc' }, { createdAt: 'desc' }],
+    });
+    const header = [
+      'Number',
+      'Visitor',
+      'Mobile',
+      'Email',
+      'Company',
+      'Location',
+      'Host',
+      'Purpose',
+      'Date',
+      'Time',
+      'Status',
+    ];
+    const lines = [
+      header.map(csvCell).join(','),
+      ...rows.map((row) =>
+        [
+          row.registrationNo,
+          row.visitor.name,
+          row.visitor.mobile,
+          row.visitor.email || row.visitor.personalEmail || '',
+          row.visitor.company,
+          row.location.name,
+          [row.host.firstName, row.host.lastName].filter(Boolean).join(' '),
+          row.purpose.isOther ? row.customPurpose : row.purpose.name,
+          row.visitDate.toISOString().slice(0, 10),
+          row.arrivalTime,
+          reportStatusLabel(row),
+        ]
+          .map(csvCell)
+          .join(','),
+      ),
+    ];
+    const fromDay = from.toISOString().slice(0, 10);
+    const toDay = to.toISOString().slice(0, 10);
+    return {
+      filename: `viman-reports-${fromDay}-to-${toDay}.csv`,
+      csv: `\uFEFF${lines.join('\r\n')}\r\n`,
+    };
+  }
+
   async hosts(rawQuery: string, actor: AuthUser, requestedLocation?: string) {
     const q = rawQuery.trim();
     if (q.length < 2) return { hosts: [] };
@@ -208,4 +259,18 @@ function parseDay(value: string) {
 function localTodayUtc() {
   const now = new Date();
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+}
+
+function reportStatusLabel(row: ReportRow) {
+  if (row.status === RegistrationStatus.CHECKED_IN) return 'On site';
+  if (row.status === RegistrationStatus.CHECKED_OUT) return 'Checked out';
+  if (row.approvalState === ApprovalState.PENDING) return 'Waiting for the host';
+  if (row.approvalState === ApprovalState.REJECTED) return 'Rejected';
+  return 'Expected';
+}
+
+function csvCell(value: string) {
+  const text = value.replace(/\r?\n/g, ' ').trim();
+  if (/[",]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
 }

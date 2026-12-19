@@ -135,6 +135,32 @@ class VimanApi {
     return data;
   }
 
+  /// A CSV report for the same filters as the reports list.
+  Future<Uint8List> csv(String path, {Map<String, String>? query}) async {
+    final root = _requestBase();
+    if (root.isEmpty) throw ApiException('Enter the desk address first.');
+    final uri = Uri.parse('$root$path').replace(queryParameters: query);
+    final request = http.Request('GET', uri);
+    if (!kIsWeb && session != null && session!.isNotEmpty) request.headers['cookie'] = session!;
+    final http.Response response;
+    try {
+      final streamed = await newHttpClient().send(request).timeout(const Duration(seconds: 40));
+      response = await http.Response.fromStream(streamed);
+    } catch (_) {
+      throw ApiException('The desk could not be reached. Check the address and Wi-Fi.');
+    }
+    if (response.statusCode >= 400) {
+      dynamic data;
+      try {
+        data = jsonDecode(response.body);
+      } catch (_) {
+        data = {};
+      }
+      throw ApiException(_message(data, response.statusCode));
+    }
+    return response.bodyBytes;
+  }
+
   /// A file response, such as a visitor photograph. Empty when the desk has no image.
   Future<Uint8List?> bytes(String path) async {
     final root = _requestBase();

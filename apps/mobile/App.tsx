@@ -1319,10 +1319,11 @@ function visitorIdsHtml(items: PassItem[]) {
     <meta charset="utf-8" />
     <style>
       @page { size: 54mm 90mm; margin: 2mm; }
-      body { font-family: sans-serif; color: #000; margin: 0; background: #fff; }
+      html, body { font-family: sans-serif; color: #000; margin: 0; padding: 0; background: #fff; }
       section {
         width: 50mm;
         height: 86mm;
+        max-height: 86mm;
         box-sizing: border-box;
         margin: 0 auto;
         padding: 2.2mm 1.6mm 2mm;
@@ -1333,6 +1334,8 @@ function visitorIdsHtml(items: PassItem[]) {
         display: flex;
         flex-direction: column;
         align-items: center;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .logo { display: block; height: 7mm; width: auto; max-width: 42mm; }
       .photo { display: block; width: 16mm; height: 16mm; object-fit: cover; margin: 1.6mm auto 0; background: #111; }

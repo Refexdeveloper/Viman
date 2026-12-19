@@ -361,6 +361,10 @@ Permission: `visitors.checkin`. `q` matches name, mobile, or registration number
 
 Permission: `reports.view`. Query `from` and `to` are visit dates (`YYYY-MM-DD`). If one is omitted, that day is used. If both are omitted, the report is today. The range is at most one year. Optional `purposeId`, `hostId`, `status` (`EXPECTED`, `WAITING`, `REJECTED`, `ON_SITE`, `CHECKED_OUT`), and `page`. Each page has 25 rows. ID proof numbers are not included. `approvalEnabled` says whether a host must approve. `canDecide` is true when the signed-in person may confirm or reject that open visit.
 
+## GET /reports/export
+
+Permission: `reports.view`. Same filters as `GET /reports`, without paging. Returns a CSV file of every matching visit: number, visitor, mobile, email, company, location, host, purpose, date, time, and status. ID proof numbers are not included.
+
 ## GET /reports/hosts?q=
 
 Permission: `reports.view`. Host search for the report filter.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'csv_save.dart' if (dart.library.html) 'csv_save_web.dart';
 import 'theme.dart';
 
 List<Map<String, dynamic>> mapList(dynamic data, String key) {
@@ -603,6 +604,7 @@ class _ReportsPageState extends State<ReportsPage> {
   var approvalEnabled = false;
   var error = '';
   var loading = true;
+  var downloading = false;
 
   @override
   void initState() {
@@ -640,6 +642,28 @@ class _ReportsPageState extends State<ReportsPage> {
       setState(() => error = '$err');
     } finally {
       if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> downloadCsv() async {
+    setState(() {
+      downloading = true;
+      error = '';
+    });
+    try {
+      final bytes = await widget.api.csv('/reports/export', query: {
+        'from': _day(from),
+        'to': _day(to),
+        if (purposeId.isNotEmpty) 'purposeId': purposeId,
+        if (status.isNotEmpty) 'status': status,
+        if (hostId.isNotEmpty) 'hostId': hostId,
+        if (locationIdOf(widget.site) != null) 'locationId': locationIdOf(widget.site)!,
+      });
+      saveCsv('viman-reports-${_day(from)}-to-${_day(to)}.csv', bytes);
+    } catch (err) {
+      setState(() => error = '$err');
+    } finally {
+      if (mounted) setState(() => downloading = false);
     }
   }
 
@@ -749,6 +773,11 @@ class _ReportsPageState extends State<ReportsPage> {
           ),
         const SizedBox(height: 8),
         FilledButton(onPressed: loading ? null : () => _load(1), child: Text(loading ? 'Loading…' : 'Apply')),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: downloading ? null : downloadCsv,
+          child: Text(downloading ? 'Downloading…' : 'Download CSV'),
+        ),
         if (error.isNotEmpty) Text(error, style: const TextStyle(color: Color(0xFFE5304A))),
         for (final visit in visits)
           ListTile(

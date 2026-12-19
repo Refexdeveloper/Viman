@@ -52,6 +52,7 @@ export default function ReportsPage() {
   const [data, setData] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(canView);
+  const [downloading, setDownloading] = useState(false);
   const [picked, setPicked] = useState('');
   const locationId = useScopedLocation(picked);
 
@@ -98,6 +99,42 @@ export default function ReportsPage() {
       .finally(() => setLoading(false));
   }
 
+  async function downloadCsv() {
+    setError('');
+    setDownloading(true);
+    try {
+      const search = params(1);
+      search.delete('page');
+      const response = await fetch(`/backend/reports/export?${search}`, {
+        credentials: 'include',
+        signal: AbortSignal.timeout(40_000),
+      });
+      if (!response.ok) {
+        let message = 'The report could not be downloaded.';
+        try {
+          const data = (await response.json()) as { message?: string };
+          if (data.message) message = data.message;
+        } catch {
+          // The error body is not JSON.
+        }
+        throw new ApiError(response.status, message);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const fromDay = from || todayInput();
+      const toDay = to || fromDay;
+      link.href = url;
+      link.download = `viman-reports-${fromDay}-to-${toDay}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'The report could not be downloaded.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   async function searchHosts() {
     setError('');
     if (hostQuery.trim().length < 2) {
@@ -127,6 +164,9 @@ export default function ReportsPage() {
           <h1>Reports</h1>
           <p className="lede">Visits for the dates you choose.</p>
         </div>
+        <button className="btn btn-secondary" type="button" onClick={() => void downloadCsv()} disabled={downloading}>
+          {downloading ? 'Downloading…' : 'Download CSV'}
+        </button>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
       <form className="panel panel-pad filters" onSubmit={onFilter}>

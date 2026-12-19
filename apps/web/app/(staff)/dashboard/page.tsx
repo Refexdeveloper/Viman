@@ -281,8 +281,8 @@ export default function DashboardPage() {
 
           <div className="insight-grid">
             {INSIGHTS.map((insight) => {
-              const count = 0;
-              const fill = 0;
+              const count = data[insight.key];
+              const fill = insight.fill(data);
               const group = insight.key === 'today' ? 'visitors' : insight.key;
               const selected = focus === group;
               return (
@@ -316,17 +316,17 @@ export default function DashboardPage() {
                     </div>
                     <span className="insight-pct">{fill}%</span>
                   </div>
-                  <p className="insight-detail">0% of 0 total</p>
+                  <p className="insight-detail">{insight.detail(data)}</p>
                 </button>
               );
             })}
           </div>
 
           <RecentVisits
-            visits={[]}
+            visits={data.visits ?? []}
             focus={focus}
             query={visitQuery}
-            counts={{ visitors: 0, expected: 0, onSite: 0, checkedOut: 0 }}
+            counts={{ visitors: data.today, expected: data.expected, onSite: data.onSite, checkedOut: data.checkedOut }}
             onFocus={setFocus}
             onQuery={setVisitQuery}
           />
